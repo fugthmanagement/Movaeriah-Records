@@ -11,6 +11,10 @@ Browser-based recording booth and digital label workspace. Serve the repository 
 
 ## Firebase and Google Drive
 
-Set `firebaseConfig` in `config.js` to this project's Firebase web app configuration and enable Email/Password in Firebase Authentication. Provision user accounts in Firebase. Sign-in persists in the browser. Set the boolean custom claim `admin: true` for trusted label administrators via the Admin SDK in a trusted environment. The same session unlocks the Admin tab. Local mode is a standalone workspace, so its local-admin controls are intentionally available to anyone using that browser. Firebase mode keeps browser workspaces separated by Firebase user ID and does not migrate local-mode data automatically. Export and reopen the session file to transfer a timeline.
+Email/password authentication is connected to the **movaeriah-records** Firebase project. The app keeps the Firebase session across browser restarts and automatically unlocks the Admin tab when the signed-in account has the custom Firebase claim `admin: true`.
 
-The [Movaeriah Records Drive folder](https://drive.google.com/drive/folders/1YXnH5iq7Rn2L3gZQrYQaWdgPwOu5OJGk) is ready as an archive destination. Drive upload and cross-device storage are pending server configuration. Follow the management app's private recording archive pattern: verify the Firebase ID token on the server, store file ownership in UID-scoped metadata, use a server-side authorized Drive identity, and keep Drive files private. The static frontend has no Drive token or write access. Browser-stored recordings can be downloaded individually or transferred in a session file.
+Each artist's session metadata and private audio layers are stored under that user’s Firebase identity. Audio files use `users/{uid}/studio/tracks/` in Cloud Storage and session metadata uses `users/{uid}/studio/workspace` in Firestore. Session audio is also kept in browser storage as a local working copy for faster reopening.
+
+Deploy `firestore.rules` and `storage.rules` before publishing. They restrict every session document and audio object to its signed-in owner. Use the Firebase Admin SDK from a trusted server environment to assign the `admin: true` claim, then have that user sign out and back in.
+
+The [Movaeriah Records Drive folder](https://drive.google.com/drive/folders/1YXnH5iq7Rn2L3gZQrYQaWdgPwOu5OJGk) is ready for later archive integration. Google Drive credentials remain server-side and are not included in this browser app.

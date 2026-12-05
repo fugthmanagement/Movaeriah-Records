@@ -1,6 +1,6 @@
 import { createLoop, genres, instruments, note, scheduleTrack, wave } from './audio.js';
 import { connectAccount } from './account.js';
-import { readWorkspace, writeWorkspace, encodeBlob, decodeBlob } from './storage.js';
+import { configureCloudStore, readWorkspace, writeWorkspace, encodeBlob, decodeBlob } from './storage.js';
 
 const $ = id => document.getElementById(id);
 const sections = [...document.querySelectorAll('section')];
@@ -642,5 +642,5 @@ function tick() {
 }
 route();
 requestAnimationFrame(tick);
-void connectAccount(changeAccount, error => notice(error.message)).then(client => { accountClient = client; })
+void connectAccount(changeAccount, error => notice(error.message), configureCloudStore).then(client => { accountClient = client; })
   .catch(error => { account = null; route(); notice('Could not initialize sign-in: ' + error.message); });
