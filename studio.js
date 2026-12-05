@@ -602,6 +602,17 @@ $('signOut').onclick = () => run(() => {
   requireIdle();
   return accountClient.signOut();
 });
+$('createAccount').onclick = () => {
+  const form = $('loginForm');
+  void run(async () => {
+    const fields = new FormData(form);
+    const email = String(fields.get('email'));
+    const password = String(fields.get('password'));
+    if (password.length < 6) throw Error('Use a password with at least 6 characters.');
+    await accountClient.createAccount(email, password);
+    form.reset();
+  });
+};
 window.addEventListener('hashchange', route);
 $('genre').append(option('All genres', ''), ...genres.map(genre => option(genre)));
 for (const id of ['generateGenre','catalogGenre']) $(id).append(...genres.map(genre => option(genre)));

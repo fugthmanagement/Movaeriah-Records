@@ -33,6 +33,7 @@ export async function connectAccount(onChange, onError, onServices) {
   }, onError);
   return {
     signIn: (email, password) => authSdk.signInWithEmailAndPassword(auth, email, password),
+    createAccount: (email, password) => authSdk.createUserWithEmailAndPassword(auth, email, password),
     signOut: () => authSdk.signOut(auth),
     refreshClaims: () => auth.currentUser?.getIdToken(true)
   };
