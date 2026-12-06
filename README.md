@@ -40,3 +40,9 @@ The public, pinned HT-Demucs weights (about 166 MB) can be cached locally after 
 Genesis estimates a tempo and beat offset from isolated drum hits when enough rhythmic evidence exists. The beat guide and optional BPM override do not snap or shift detected notes. Short, sparse, or irregular sections can show no estimate; a halftime/double-time reading may be ambiguous.
 
 The vocal stem is analyzed in a separate, hidden-by-default lane. Strongly correlated voice bleed is reduced before estimating notes from the accompaniment. Showing the vocals plays the original isolated local stem alongside the rebuild if the stem is cached. Exported note sheets retain activity markers and the visibility flag, not any audio; New Beat stays instrumental. The Instrumental stem preview sums separated drums, bass, and other audio without the vocal stem. Some bleed can remain. No Firebase configuration or model has changed.
+
+### Preserve sounds, edit notes, and exchange with a DAW
+
+- **Stem mix** keeps separated audio (or supplied original stems) in sync for the selected five seconds or analyzed range. Use Source audio, Edited notes, or Off per layer. Export the mix, individual tracks, or Standard MIDI Type 1. MIDI does not contain recordings.
+- **Use original stems or MIDI** accepts aligned original audio roles (drums, bass, accompaniment, optional vocals) up to 60 seconds per import. A matching MIDI or note sheet supplies the notes instead of extracting them. This route skips the separator entirely. The vocal stem starts off in Stem mix, and no audio is uploaded.
+- The default optional detailed pitch pass applies [Spotify Basic Pitch](rebuild-basic-pitch.md) to the separated accompaniment, not the full mix. It leaves drums, bass and the originals alone. Uncheck it to use the standard detector only. If unavailable, the standard notes remain usable. The model estimates pitches and does not identify the original synth, sample, or instrument settings.

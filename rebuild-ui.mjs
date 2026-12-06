@@ -1,6 +1,7 @@
 import { clock, readScore, makeScore, remixSegments } from './rebuild-logic.mjs';
 import { recordedInstruments, resolveLanePatch } from './sample-instruments.mjs';
 import { wave } from './audio.js';
+import { SOURCE_ROLES, alignSuppliedScore } from './rebuild-source-stems.mjs';
 import { createRebuildJobStore, classifyLocalRebuild, normalizeAnalysisSpan, REBUILD_AUDIO_LIMIT } from './rebuild-jobs.mjs';
 
 const $=id=>document.getElementById(id), status=t=>{$('status').textContent=t;}, clipStatus=t=>{$('clip-status').textContent=t;};
@@ -13,6 +14,11 @@ const allowedIds=Object.keys(fallbackNames);
 let file, fileURL, decodedPromise, revision=0, ctx, bankCache, task, trackSeconds=0, bpm, manualBpm, segments=[], selectedId,
     currentPlayback, operation=0, remixed, selectedForNew=new Set(), lanePlan=new Map(), sessionTitle='Genesis rebuild';
 const analysedWindows=new Map();
+const initialMix=()=>({drums:'source',bass:'source',other:'source',vocals:'off'});
+const groupName={drums:'Drums',bass:'Bass',other:'Accompaniment',vocals:'Vocals'};
+let mixModes=initialMix(), directSourceRoles=null;
+const laneRole=l=>l.id==='vocals'?'vocals':l.role==='drums'||['kick','snare','clap','hat','openhat'].includes(l.id)?'drums':
+ l.role==='bass'||l.id==='bass'||l.instrument?.startsWith('bass')?'bass':'other';
 const segmentsById=()=>segments.find(s=>s.id===selectedId);
 const audioModule=()=>import('./sample-instruments.mjs');
 const transcripts=()=>import('./rebuild-transcription.mjs');
@@ -35,7 +41,7 @@ function localStatus(message){
 }
 function persistentSnapshot(){
  return {
-  title:sessionTitle, trackSeconds, bpm, manualBpm, segments, selectedId, selectedForNew:[...selectedForNew],
+  title:sessionTitle, trackSeconds, bpm, manualBpm, directSourceRoles, mixModes, segments, selectedId, selectedForNew:[...selectedForNew],
   lanePlan:[...lanePlan], windows:[...analysedWindows].map(([offset,state])=>[offset,{duration:state.duration,
    segmentSeconds:state.segmentSeconds,bpm:state.bpm,tempo:state.tempo,segments:state.segments,warnings:state.warnings}]),
   remixed, span:analysisSpan(), settings:analysisChoices(), offset:Number($('window').value)||0, sourceName:$('source-label').dataset.name||null,
@@ -103,7 +109,10 @@ function restoreState(saved){
  localJob=saved;localStage=saved.stage;localPending=saved.pending;
  sessionTitle=state.title||saved.source?.name||'Genesis rebuild';
  trackSeconds=Number.isFinite(state.trackSeconds)?state.trackSeconds:0;
- bpm=state.bpm;manualBpm=state.manualBpm;segments=Array.isArray(state.segments)?state.segments:[];
+ bpm=state.bpm;manualBpm=state.manualBpm;
+ directSourceRoles=Array.isArray(state.directSourceRoles)?state.directSourceRoles.filter(r=>SOURCE_ROLES.includes(r)):null;
+ mixModes={...initialMix(),...Object.fromEntries(SOURCE_ROLES.filter(r=>['source','notes','off'].includes(state.mixModes?.[r])).map(r=>[r,state.mixModes[r]]))};
+ segments=Array.isArray(state.segments)?state.segments:[];
  selectedId=state.selectedId;selectedForNew=new Set(state.selectedForNew??[]);
  lanePlan=new Map(state.lanePlan??[]);remixed=state.remixed;
  for(const [key,origin] of state.windows??[])analysedWindows.set(typeof key==='number'?windowKey(key,60):key,origin);
@@ -178,9 +187,38 @@ function analysisControl(title,id,choices) {
 }
 const drumProfile=analysisControl('Drum focus','rebuild-drum-profile',[['balanced','Balanced'],['snare-focus','Highlight snare'],['strict','Conservative drum detection']]);
 const uncertainNotes=analysisControl('Uncertain notes','rebuild-uncertain-notes',[['keep','Keep for review'],['soften','Play more quietly'],['skip','Skip below confidence threshold']]);
-function analysisChoices(){return {drumProfile:drumProfile.value,uncertainNotes:uncertainNotes.value};}
+const enhancedBox=node('input'), enhancedLabel=node('label','Detailed pitch model ');
+enhancedBox.type='checkbox';enhancedBox.checked=true;enhancedBox.id='enhanced-pitch';enhancedLabel.append(enhancedBox);analysisControls.append(enhancedLabel);
+enhancedBox.onchange=queueLocalSave;
+function analysisChoices(){return {drumProfile:drumProfile.value,uncertainNotes:uncertainNotes.value,enhancedPitch:enhancedBox.checked};}
+async function enhanceResult(result,stems,signal,offset=0,localSegments=result.segments){
+ const blob=stems.find(x=>x.name==='other')?.blob;
+ if(!blob)return {result,enhanced:false};
+ const {refinePitchNotes}=await import('./rebuild-basic-pitch.mjs');
+ const end=localSegments.at(-1).end;
+ const notes=[];
+ for(let at=offset;at<end-.13;at+=30){
+  const found=await refinePitchNotes(blob,{signal,kind:'other',offset:at,duration:Math.min(30,end-at),
+   onProgress:p=>progress({message:'Reading pitched notes with the detailed model…',progress:p})});
+  notes.push(...found.filter(n=>n.confidence>=.50).map(n=>({...n,start:n.start+at})));
+ }
+ let enhanced=false;
+ const replace=new Map(localSegments.map(s=>[s.index,s]));
+ const segments=result.segments.map(s=>{
+  if(!replace.has(s.index))return s;
+  const owned=notes.flatMap(n=>{
+   const start=Math.max(s.start,n.start),end=Math.min(s.end,n.start+n.duration);
+   return end-start>=.035?[{...n,start,duration:end-start}]:[];
+  });
+  if(!owned.length)return s;
+  enhanced=true;
+  return {...s,lanes:s.lanes.map(l=>l.id==='melody'?{...l,notes:owned,confidence:owned.reduce((n,x)=>n+x.confidence,0)/owned.length}:l)};
+ });
+ return {result:{...result,segments},enhanced};
+}
 function restoreChoices(settings){
  if(!settings)return;
+ enhancedBox.checked=settings.enhancedPitch!==false;
  if(['balanced','snare-focus','strict'].includes(settings.drumProfile))drumProfile.value=settings.drumProfile;
  if(['keep','soften','skip'].includes(settings.uncertainNotes))uncertainNotes.value=settings.uncertainNotes;
 }
@@ -305,6 +343,7 @@ $('original').addEventListener('play',()=>{
  }
 });
 function clearWork(){
+ directSourceRoles=null;mixModes=initialMix();
  stop();abandonStem();segments=[];analysedWindows.clear();selectedId=undefined;bpm=undefined;manualBpm=undefined;remixed=undefined;
  selectedForNew=new Set();lanePlan=new Map();
  $('new-result').hidden=true;drawAll();
@@ -317,8 +356,8 @@ function loadWindows(offset){
  $('window').replaceChildren(...opts);
  const start=Number(offset);
  if(Number.isFinite(start)&&opts.length)$('window').value=String(Math.min(Number(opts.at(-1).value),Math.floor(start/span)*span));
- $('window-pick').hidden=!opts.length;
- $('analyze').disabled=Boolean(task)||!opts.length;
+ $('analyze').disabled=Boolean(task)||!opts.length||!!directSourceRoles;
+ $('window-pick').hidden=!!directSourceRoles||!opts.length;
 }
 if($('analysis-span'))$('analysis-span').onchange=()=>{
  loadWindows(Number($('window').value));queueLocalSave();
@@ -343,8 +382,7 @@ function installSource(src,name,{restore=false,offset=0}={}){
  player.onerror=()=>{if(stamp===revision)status('This browser couldn’t open this file. Try a standard MP3 or WAV.');};
  player.src=fileURL;player.load();
 }
-$('source').onchange=()=>{
- const src=$('source').files[0];$('source').value='';
+function openAudioFile(src){
  if(!src)return;
  if(src.size>REBUILD_AUDIO_LIMIT){status('This browser workflow accepts files up to 128 MB. Try an MP3 or a trimmed clip.');return;}
  ++revision;task?.abort();task=undefined;decodedPromise=undefined;stemMemory=undefined;
@@ -352,7 +390,23 @@ $('source').onchange=()=>{
  importedPack=undefined;drawImportPack();clearWork();
  installSource(src,src.name);
  sourceSave=startLocal(src,src.name);
+}
+$('source').onchange=()=>{
+ const src=$('source').files[0];$('source').value='';openAudioFile(src);
 };
+const audioDrop=$('audio-drop');
+audioDrop.ondragover=e=>{
+ if(!e.dataTransfer?.types.includes('Files'))return;
+ e.preventDefault();e.dataTransfer.dropEffect='copy';audioDrop.classList.add('dragging');
+};
+audioDrop.ondragleave=()=>audioDrop.classList.remove('dragging');
+audioDrop.ondrop=e=>{
+ e.preventDefault();audioDrop.classList.remove('dragging');
+ const files=e.dataTransfer?.files;
+ if(files?.length!==1){status('Drop one mixed audio file here, or use Original stems for separate tracks.');return;}
+ openAudioFile(files[0]);
+};
+
 async function sourcePCM(src,signal){
  const Offline=window.OfflineAudioContext||window.webkitOfflineAudioContext;
  if(!Offline)throw Error('This browser cannot decode audio locally.');
@@ -392,10 +446,10 @@ function mergeWindow(offset,span,result){
  selectedId=updates[0]?.id??segments[0]?.id;
 }
 function working(on){
- $('analyze').disabled=on||!file||!(trackSeconds>0);
+ $('analyze').disabled=on||!file||!(trackSeconds>0)||!!directSourceRoles;
  $('cancel').disabled=!on;
  if($('analysis-span'))$('analysis-span').disabled=on;
- drumProfile.disabled=uncertainNotes.disabled=on;
+ drumProfile.disabled=uncertainNotes.disabled=enhancedBox.disabled=on;
  $('window').disabled=on;
  $('retry').disabled=on||!segmentsById()?.origin;
  if(on)resumeButton.disabled=true;else localStatus();
@@ -405,6 +459,7 @@ async function getWindowStems(src,offset,signal,{cached=true,span=analysisSpan()
  const prior=cached?await rememberedStems(offset,span):null;
  if(signal.aborted||stamp!==revision)throw new DOMException('Cancelled','AbortError');
  if(prior)return prior;
+ if(directSourceRoles)throw Error('The original tracks are no longer cached. Reopen the original stems to retry.');
  progress({phase:'decode',progress:0});
  const {separateStems}=await import('./stem-engine.mjs');
  let input=src;
@@ -418,7 +473,7 @@ async function getWindowStems(src,offset,signal,{cached=true,span=analysisSpan()
  return stems;
 }
 async function analyzeWindow(offset,{reuse=true,span=analysisSpan(),settings=analysisChoices()}={}){
- if(!file||task)return;
+ if(!file||task||directSourceRoles)return;
  if(!Number.isFinite(offset)||offset<0||offset>=trackSeconds){status('Pick a valid audio window before rebuilding.');return;}
  const src=file,stamp=revision,abort=new AbortController(),pending={kind:'analyze',offset,span,settings};
  task=abort;stop();working(true);
@@ -430,13 +485,18 @@ async function analyzeWindow(offset,{reuse=true,span=analysisSpan(),settings=ana
   if(abort.signal.aborted)throw new DOMException('Cancelled','AbortError');
   await saveLocal('transcribing',pending);
   const {transcribeStems}=await transcripts();
-  const result=await transcribeStems(stems,{signal:abort.signal,onProgress:progress,segmentSeconds:5,settings});
+  let result=await transcribeStems(stems,{signal:abort.signal,onProgress:progress,segmentSeconds:5,settings}), detail='';
+  if(settings.enhancedPitch!==false){
+   try{const next=await enhanceResult(result,stems,abort.signal);result=next.result;
+    detail=next.enhanced?' Detailed pitch pass applied.':' The detailed model found no usable pitches; kept the standard notes.';}
+   catch(e){if(abort.signal.aborted)throw e;detail=' Detailed pitch was unavailable; kept the standard notes.';}
+  }
   if(stamp!==revision)return;
   if(abort.signal.aborted)throw new DOMException('Cancelled','AbortError');
   mergeWindow(offset,span,result);drawAll();
   await saveLocal('ready',null);
   const noteCount=result.segments.reduce((n,s)=>n+s.lanes.reduce((k,l)=>k+l.notes.length,0),0);
-  status(noteCount?noteCount+' estimated notes in '+result.segments.length+' windows. Compare A and B and correct one window at a time.':'No reliable notes were detected. Try a section with clearer instrumentation.');
+  status(noteCount?noteCount+' estimated notes in '+result.segments.length+' windows. Compare A and B and correct one window at a time.'+detail:'No reliable notes were detected. Try a section with clearer instrumentation.');
  }catch(e){if(stamp===revision){
   if(!exiting)await saveLocal(abort.signal.aborted?'ready':'failed',abort.signal.aborted?null:pending);
   status(abort.signal.aborted?'Rebuild cancelled. Existing sections are unchanged.':errorText(e));
@@ -566,13 +626,13 @@ function choose(s){
  $('play-original').disabled=!file;
  stemRow.hidden=!s.origin;
  $('retry').disabled=Boolean(task)||!s.origin;
- updateTempo(s);drawRoll($('roll'),s);drawNotes();drawNewWindows();
+ updateTempo(s);drawRoll($('roll'),s);drawNotes();drawNewWindows();drawStemMixer(s);
 }
 function drawAll(){
  $('rebuild-results').hidden=!segments.length;
  $('new-options').hidden=!segments.length;
  $('new-status').hidden=Boolean(segments.length);
- if(!segments.length){updateTempo(null);return;}
+ if(!segments.length){updateTempo(null);drawStemMixer(null);return;}
  $('windows').replaceChildren(...segments.map(s=>{
   const button=node('button',clock(s.start)+' – '+clock(s.end)+(s.kept?' ✓':''));
   button.dataset.id=s.id;button.onclick=()=>{stop();choose(s);clipStatus('');queueLocalSave();};return button;
@@ -605,16 +665,26 @@ async function retrySegment(s,mode=$('retry-mode').value,settings=analysisChoice
   if(abort.signal.aborted)throw new DOMException('Cancelled','AbortError');
    analysedWindows.set(key,prior);
   }
-  const next=await redoTranscription(prior,origin.index,{...settings,sensitivity:sense,maxVoices:mode==='strict'?1:mode==='sensitive'?3:2},{signal:abort.signal,onProgress:progress});
+  let next=await redoTranscription(prior,origin.index,{...settings,sensitivity:sense,maxVoices:mode==='strict'?1:mode==='sensitive'?3:2},{signal:abort.signal,onProgress:progress});
   if(stamp!==revision)return;
   if(abort.signal.aborted)throw new DOMException('Cancelled','AbortError');
+  let detail='';
+  if(settings.enhancedPitch!==false){
+   const target=next.segments.find(x=>x.index===origin.index);
+   const stems=await rememberedStems(origin.offset,pending.span);
+   if(stems&&target)try{
+    const extra=await enhanceResult(next,stems,abort.signal,target.start,[target]);
+    next=extra.result;detail=extra.enhanced?' Detailed pitch pass applied.':' The detailed model did not return usable pitches.';
+   }catch(e){if(abort.signal.aborted)throw e;detail=' Detailed pitch was unavailable; kept the standard notes.';}
+  }
+  if(stamp!==revision||abort.signal.aborted)return;
   const raw=next.segments.find(x=>x.index===origin.index)??next.segments[origin.index];
   if(!raw)throw Error('The selected window could not be rebuilt.');
   analysedWindows.set(key,next);
   s.retries=attempt+1;
   s.lanes=raw.lanes.map(l=>({...l,...(l.activity?{activity:l.activity.map(r=>({...r,start:r.start+origin.offset}))}:{}),notes:l.notes.map(n=>({...n,start:n.start+origin.offset}))}));
   drawAll();await saveLocal('ready',null);
-  clipStatus('Only '+clock(s.start)+' – '+clock(s.end)+' was re-estimated. Neighboring windows are unchanged.');
+  clipStatus('Only '+clock(s.start)+' – '+clock(s.end)+' was re-estimated. Neighboring windows are unchanged.'+detail);
   status('Window re-estimated. Compare Original and Rebuilt again.');
  }catch(e){if(stamp===revision){
   if(!exiting)await saveLocal(abort.signal.aborted?'ready':'failed',abort.signal.aborted?null:pending);
@@ -623,10 +693,10 @@ async function retrySegment(s,mode=$('retry-mode').value,settings=analysisChoice
 }
 $('retry').onclick=()=>void inLocalJob(()=>retrySegment(segmentsById())).catch(e=>clipStatus(errorText(e)));
 
-function activeEvents(items,from,to){
+function activeEvents(items,from,to,include=()=>true){
  const events=[];
  for(const s of items)for(const lane of s.lanes){
-  const plan=setting(lane);if(lane.id==='vocals'||!plan.enabled)continue;
+  const plan=setting(lane);if(lane.id==='vocals'||!plan.enabled||!include(lane))continue;
   for(const n of lane.notes)if(n.start>=from-.002&&n.start<to&&n.velocity>0){
    events.push({id:plan.id,at:Math.max(0,n.start-from),duration:Math.min(n.duration,to-n.start),pitch:n.pitch,velocity:n.velocity});
   }
@@ -693,6 +763,126 @@ function saveBlob(blob,name){
  const url=URL.createObjectURL(blob), a=node('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();
  setTimeout(()=>URL.revokeObjectURL(url),12000);
 }
+function drawStemMixer(s){
+ const shell=$('source-mixer');shell.hidden=!s?.origin;
+ if(shell.hidden)return;
+ const source=s.origin, selected=()=>segmentsById();
+ const sourceRoles=directSourceRoles??SOURCE_ROLES;
+ $('mix-scope-label').textContent=directSourceRoles?'Original uploaded tracks':'Separated source audio';
+ $('mix-layers').replaceChildren(...SOURCE_ROLES.filter(role=>sourceRoles.includes(role)||role!=='vocals'&&segments.some(s=>s.lanes.some(l=>laneRole(l)===role&&l.notes.length))).map(role=>{
+  const row=node('label',groupName[role]+' '),sel=node('select');
+  const values=[...(sourceRoles.includes(role)?[['source','Source audio']]:[]),...(role!=='vocals'?[['notes','Edited notes']]:[]),['off','Off']];
+  for(const [v,label] of values){const option=node('option',label);option.value=v;sel.append(option);}
+  sel.value=values.some(([v])=>v===mixModes[role])?mixModes[role]:'off';
+  sel.onchange=()=>{mixModes[role]=sel.value;stop();queueLocalSave();};
+  row.append(sel);return row;
+ }));
+ $('download-source-stems').replaceChildren(...sourceRoles.map(role=>{
+  const button=node('button','Download '+groupName[role]);
+  button.onclick=async()=>{
+   const blob=(await rememberedStems(source.offset,source.span??60))?.find(x=>x.name===role)?.blob;
+   if(selected()?.id!==s.id)return;
+   if(!blob){$('mix-status').textContent='That source track isn’t available for this range.';return;}
+   saveBlob(blob,'genesis-'+role+'-'+Math.round(source.offset)+'s.wav');
+  };
+  return button;
+ }));
+}
+async function stemMix(download=false){
+ const s=segmentsById(), source=s?.origin, update=t=>{$('mix-status').textContent=t;};
+ if(!source)return;
+ stop();const token=operation, render=$('download-stem-mix');render.disabled=true;
+ const modes={...mixModes};
+ try{
+  const scope=$('mix-scope').value, length=analysedWindows.get(windowKey(source.offset,source.span??60))?.duration;
+  const from=scope==='range'?source.offset:s.start;
+  const to=scope==='range'&&Number.isFinite(length)?source.offset+length:s.end;
+  const duration=to-from;
+  const Offline=window.OfflineAudioContext||window.webkitOfflineAudioContext;
+  const context=download?new Offline(2,Math.ceil(44100*(duration+.02)),44100):await ensureAudio();
+  const includes=['drums','bass','other','vocals'].filter(r=>modes[r]==='source'&&(!directSourceRoles||directSourceRoles.includes(r)));
+  const buffers=await readStemBuffers(context,source,includes);
+  if(buffers.length<includes.length){update('Some source stems are unavailable. Choose Off for those layers or rebuild this audio range.');return;}
+  const events=activeEvents(segments,from,to,l=>modes[laneRole(l)]==='notes');
+  const ids=[...new Set(events.map(e=>e.id))],sampler=await audioModule();
+  const bank=ids.length?await sampler.loadInstrumentSamples(context,{ids}):null;
+  if(operation!==token)return;
+  const gain=context.createGain();gain.gain.value=.72;gain.connect(context.destination);
+  const at=download?0:context.currentTime+.045;
+  const sources=buffers.flatMap(buffer=>scheduleStem(context,gain,buffer,at,from-source.offset,duration));
+  if(bank)for(const e of events)sources.push(...sampler.scheduleSampleHit(context,bank,e.id,{at:at+e.at,velocity:e.velocity,note:e.pitch,gate:e.duration,destination:gain}));
+  if(!sources.length){gain.disconnect();update('Nothing to play. Choose Source audio or Edited notes for a layer with content.');return;}
+  if(download){
+   update('Rendering WAV locally…');
+   const audio=await context.startRendering();
+   if(operation!==token)return;
+   saveBlob(wave(audio),'genesis-stem-mix-'+Math.round(from)+'s.wav');
+   update('Stem mix WAV downloaded.');
+  }else{
+   currentPlayback={type:'rebuild',sources,gain,start:at,duration,context};
+   update('Playing '+(scope==='range'?'the analyzed range':'this 5-second window')+' with your stem mix settings.');
+  }
+ }catch(e){if(operation===token)update(errorText(e));}
+ finally{render.disabled=false;}
+}
+$('play-stem-mix').onclick=()=>void stemMix();
+$('download-stem-mix').onclick=()=>void stemMix(true);
+
+$('open-original-stems').onclick=async()=>{
+ if(task)return;
+ const files=SOURCE_ROLES.map(name=>({name,file:$('stem-file-'+name).files[0]})).filter(x=>x.file);
+ const scoreFile=$('stem-notes-file').files[0];
+ const button=$('open-original-stems');button.disabled=true;
+ const stamp=revision;
+ try{
+  status('Opening original tracks locally…');
+  const {importAlignedStems}=await import('./rebuild-source-stems.mjs');
+  const {stems,mix,duration,roles}=await importAlignedStems(files);
+  let score;
+  if(scoreFile){
+   const {importNoteFile}=await import('./rebuild-import.mjs');
+   const imported=await importNoteFile(scoreFile);
+   if(imported.scores.length!==1)throw Error('Choose a single MIDI or note sheet to align to the original tracks.');
+   score=imported.scores[0];
+   if(score.segments.at(-1).end>duration+.04)throw Error('The note sheet is longer than these stems. Export both from the same start and end points.');
+  }
+  const {transcribeStems}=await transcripts();
+  let result=await transcribeStems(stems,{segmentSeconds:5,settings:analysisChoices(),onProgress:evt=>{if(stamp===revision)progress(evt);}});
+  if(stamp!==revision)return;
+  if(!score&&roles.includes('other')&&analysisChoices().enhancedPitch){
+    try{result=(await enhanceResult(result,stems)).result;}catch{/* Standard notes remain usable. */}
+    if(stamp!==revision)return;
+  }
+  if(score)result=alignSuppliedScore(result,score,roles.includes('vocals'));
+  const importedName=score?.title||'Original stems';
+  ++revision;stop();stemMemory=undefined;importedPack=undefined;drawImportPack();clearWork();
+  directSourceRoles=roles;mixModes=Object.fromEntries(SOURCE_ROLES.map(r=>[r,r==='vocals'?'off':roles.includes(r)?'source':'off']));
+  sessionTitle=importedName;trackSeconds=duration;$('analysis-span').value='60';
+  installSource(mix,importedName,{restore:true});
+  mergeWindow(0,60,result);if(score?.bpm)bpm=score.bpm;
+  // The notes can be manually edited, but a retry must not replace supplied MIDI.
+  if(score)for(const s of segments)s.kept=true;
+  drawAll();sourceSave=startLocal(mix,importedName);await sourceSave;
+  if(revision!==stamp+1)return;
+  await keepStems(0,60,stems);
+  if(revision!==stamp+1)return;
+  await saveLocal('ready',null);
+  if(revision===stamp+1)status(score?'Original stems and supplied notes loaded. No separator was run.':'Original stems loaded. Notes estimated directly from the supplied tracks.');
+ }catch(e){if(stamp===revision||revision===stamp+1)status(errorText(e));}
+ finally{button.disabled=false;$('progress').hidden=true;}
+};
+
+async function exportMidi(title,segments,update){
+ try{
+  const {exportGenesisMidi}=await import('./rebuild-midi.mjs');
+  const midi=exportGenesisMidi(sheetFor(title,segments));
+  saveBlob(new Blob([midi],{type:'audio/midi'}),'movaeriah-genesis.mid');
+  update('Editable MIDI downloaded. MIDI does not include stem audio.');
+ }catch(e){update(errorText(e));}
+}
+$('export-midi').onclick=()=>void exportMidi(sessionTitle,segments,clipStatus);
+$('export-new-midi').onclick=()=>{if(remixed)void exportMidi(sessionTitle+' · variation',remixed.segments,text=>{$('variation-info').textContent=text;});};
+
 function sheetFor(title,part){
  const filtered=part.map(s=>({...s,lanes:s.lanes.filter(l=>setting(l).enabled||l.id==='vocals').map(l=>({...l,instrument:setting(l).id,hidden:!setting(l).enabled}))}));
  return makeScore(title,filtered,manualBpm??bpm);

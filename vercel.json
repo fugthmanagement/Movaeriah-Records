@@ -33,6 +33,15 @@
           "value": "require-corp"
         }
       ]
+    },
+    {
+      "source": "/rebuild-basic-pitch.mjs",
+      "headers": [
+        {
+          "key": "Cross-Origin-Embedder-Policy",
+          "value": "require-corp"
+        }
+      ]
     }
   ]
 }

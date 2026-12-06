@@ -21,7 +21,8 @@ const enabledStage=(stage,fallback='ready')=>stageNames.has(stage)?stage:fallbac
 
 const safeSettings=x=>({
   drumProfile:['balanced','snare-focus','strict'].includes(x?.drumProfile)?x.drumProfile:'balanced',
-  uncertainNotes:['keep','soften','skip'].includes(x?.uncertainNotes)?x.uncertainNotes:'keep'
+  uncertainNotes:['keep','soften','skip'].includes(x?.uncertainNotes)?x.uncertainNotes:'keep',
+  ...(typeof x?.enhancedPitch==='boolean'?{enhancedPitch:x.enhancedPitch}:{})
 });
 export function safeRebuildPending(x){
   if(!x||typeof x!=='object'||!['analyze','redo'].includes(x.kind))return null;

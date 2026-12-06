@@ -6,3 +6,11 @@
 .palette label { max-width:100% }
 .palette label>span { overflow-wrap:anywhere }
 .palette select { width:auto;max-width:100%;min-width:0 }
+
+.stem-tools { padding-top:.75rem }
+.stem-tools input[type=file] { max-width:100%; min-width:0; font-size:.82rem }
+#mix-layers label { margin-right:.45rem }
+#download-source-stems { margin-top:.65rem }
+
+#audio-drop { border:1px dashed var(--line,#4b3d4e); border-radius:.5rem;padding:.65rem }
+#audio-drop.dragging { border-color:#ffc48c }
