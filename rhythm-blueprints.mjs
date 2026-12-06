@@ -300,3 +300,34 @@ export function generateFromRhythmSheet(sheetOrInput,{mode='exact',seed='private
     title:sheet.title,extra:{drumsOnly:true,rhythmMode:mode,rhythmFingerprint:rhythmFingerprint(sheet),originOffsetSeconds:sheet.offsetSeconds??0}});
 }
 
+
+// Browser-only transcription scaffold: quantized onset hypotheses, never
+// source samples or an exact claim about the uploaded recording.
+export function rhythmSheetFromAnalysis(analysis,{title='Analyzed percussion',bpm,offsetSeconds=0,maxBars=160}={}) {
+  if(!analysis||!Array.isArray(analysis.percussion))throw new Error('Analyze the drum audio before creating a rhythm sheet.');
+  bpm=clamp(toNum(bpm,toNum(analysis.bpm,120)),55,200);
+  offsetSeconds=Math.max(0,toNum(offsetSeconds,0));
+  maxBars=Math.round(clamp(toNum(maxBars,160),1,160));
+  const gridSeconds=15/bpm;
+  const events=[];
+  for(const event of analysis.percussion){
+    const track=laneOf(event?.kind??event?.track), at=event?.at;
+    if(!rows.includes(track)||!Number.isFinite(at)||at<offsetSeconds-gridSeconds/2)continue;
+    const step=Math.round((at-offsetSeconds)/gridSeconds);
+    if(step<0||step>=maxBars*16)continue;
+    events.push({track,step,velocity:clamp(toNum(event.strength??event.velocity,.58),.13,1)});
+  }
+  if(!events.length)throw new Error('No drum transients landed on this rhythm grid.');
+  const songLength=Math.max(toNum(analysis.duration,0)-offsetSeconds,0);
+  const furthestStep=Math.max(...events.map(x=>x.step));
+  const bars=Math.min(maxBars,Math.max(1,Math.ceil((furthestStep+1)/16),Math.ceil(songLength/(16*gridSeconds))));
+  const stops=[];
+  for(const pause of Array.isArray(analysis.pauses)?analysis.pauses:[]){
+    if(!Number.isFinite(pause?.start)||!Number.isFinite(pause?.end))continue;
+    const startStep=Math.max(0,Math.ceil((pause.start-offsetSeconds)/gridSeconds)),
+      end=Math.min(bars*16,Math.floor((pause.end-offsetSeconds)/gridSeconds));
+    if(end-startStep>=3&&!events.some(hit=>hit.step>=startStep&&hit.step<end))stops.push({startStep,steps:end-startStep});
+  }
+  return readRhythmSheet({format:RHYTHM_SHEET_FORMAT,version:1,title,bpm,bars,events,stops,offsetSeconds,
+    confidence:toNum(analysis.confidence,undefined)});
+}

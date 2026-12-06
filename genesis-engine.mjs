@@ -1,5 +1,7 @@
-import { blueprintFamilies, drumBlueprints, generateDrumBlueprint, generateFromRhythmSheet, readRhythmSheet, rhythmFingerprint, RHYTHM_SHEET_FORMAT, RHYTHM_SHEET_VERSION } from './rhythm-blueprints.mjs';
-export { blueprintFamilies, drumBlueprints, generateDrumBlueprint, generateFromRhythmSheet, readRhythmSheet, rhythmFingerprint, RHYTHM_SHEET_FORMAT, RHYTHM_SHEET_VERSION };
+import { blueprintFamilies, drumBlueprints, generateDrumBlueprint, generateFromRhythmSheet, readRhythmSheet, rhythmFingerprint, rhythmSheetFromAnalysis, RHYTHM_SHEET_FORMAT, RHYTHM_SHEET_VERSION } from './rhythm-blueprints.mjs';
+export { blueprintFamilies, drumBlueprints, generateDrumBlueprint, generateFromRhythmSheet, readRhythmSheet, rhythmFingerprint, rhythmSheetFromAnalysis, RHYTHM_SHEET_FORMAT, RHYTHM_SHEET_VERSION };
+import { composeFromRoot, describeRoot, rootComposerStyles } from './root-composer.mjs';
+export { composeFromRoot, describeRoot, rootComposerStyles };
 
 export const genres = [
   {id:'hiphop',label:'Hip-Hop / Trap',bpm:142},
@@ -892,7 +894,8 @@ export function schedulePattern(ctx, pattern, {at=ctx.currentTime+.035,destinati
         const explicitRoll=track.rolls?.[next];
         const roll=Number.isFinite(explicitRoll)?Math.round(clamp(explicitRoll,0,4)):pattern.literalRhythm?0:
           track.id==='hat' ? (style==='drill' && [7,15].includes(local) ? (bar%2 ? 2 : 1) : style==='bounce' && [6,15].includes(local) ? 2 : 0) : 0;
-        const slide=track.id==='bass' ? (style==='drill' && local===14 ? (bar%2?7:-5) : style==='bounce' && local===13 ? -7 : 0) : 0;
+        const slide=track.id==='bass' ? (Number.isFinite(track.slides?.[next])?clamp(track.slides[next],-12,12):
+          style==='drill' && local===14 ? (bar%2?7:-5) : style==='bounce' && local===13 ? -7 : 0) : 0;
         playHit(ctx,group,track.id,Math.max(ctx.currentTime,when),velocity,note,Boolean(minor),sources,{style,roll,slide,step,chord:track.chords?.[next],kit:track.kits?.[next]??pattern.kit});
       }
     }
@@ -939,4 +942,4 @@ export async function renderPattern(pattern, {sampleRate=44100,channels=2}={}) {
   }
   return output;
 }
-export const genesisTools=Object.freeze({generatePattern,generateArrangement,blendPatterns,extractPatternFeatures,retryPattern,patternDuration,analyzeAudio,resynthesizePercussion,updatePreference,schedulePattern,renderPattern,generateDrumBlueprint,generateFromRhythmSheet,readRhythmSheet,rhythmFingerprint});
+export const genesisTools=Object.freeze({generatePattern,generateArrangement,blendPatterns,extractPatternFeatures,retryPattern,patternDuration,analyzeAudio,resynthesizePercussion,updatePreference,schedulePattern,renderPattern,generateDrumBlueprint,generateFromRhythmSheet,readRhythmSheet,rhythmFingerprint,rhythmSheetFromAnalysis,composeFromRoot,describeRoot});

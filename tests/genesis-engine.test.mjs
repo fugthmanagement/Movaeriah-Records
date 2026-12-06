@@ -360,3 +360,72 @@ test('drum blueprint feedback tracks the specific opening blueprint', async () =
   const q=updatePreference({},p,-1);
   assert.ok(q['Drum blueprints'][p.blueprintId]<0);
 });
+
+import { composeFromRoot, describeRoot, rootComposerStyles, rhythmSheetFromAnalysis } from '../genesis-engine.mjs';
+test('root score uses original tempo, snare attacks and stops across a full A/B/return arrangement',()=>{
+  const ref={type:'sheet',id:'anchor-A',title:'Private A',data:sparseSheet};
+  const score=describeRoot(ref);
+  assert.equal(score.kind,'sheet');
+  assert.equal(score.id,'anchor-A');
+  assert.equal(score.tempo,89.25);
+  assert.deepEqual(score.features.strongSteps,[5,9]);
+  assert.equal(score.features.stops.length,2);
+  const p=composeFromRoot(ref,{style:'drill',seed:'same',targetSeconds:150,include808:false});
+  assert.ok(p.duration>=120&&p.duration<=180);
+  assert.equal(p.bpm,89.25);
+  assert.equal(p.root.signature,score.signature);
+  assert.equal(p.root.id,'anchor-A');
+  assert.deepEqual(p.sections.filter(s=>s.name.includes('Hook')).map(s=>s.motif),['A','B','A′']);
+  assert.equal(p.tracks.some(t=>['keys','guitar','sax','bass'].includes(t.id)),false);
+  const snare=p.tracks.find(t=>t.id==='snare');
+  const rootSnares=bar=>snare.steps.slice(bar*16,bar*16+16).flatMap((v,i)=>v>0&&snare.sourceIndices[bar*16+i]===0?[i]:[]);
+  const hook=p.sections.find(s=>s.name==='Hook 1');
+  const returned=p.sections.find(s=>s.name==='Hook Return');
+  assert.deepEqual(rootSnares(0),[5]);
+  assert.deepEqual(rootSnares(hook.startBar),rootSnares(returned.startBar));
+  assert.ok(p.stops.some(s=>s.startStep===12&&s.steps===4));
+  assert.ok(p.preservedAnchors>10&&p.preservedStops>10);
+  const alt=composeFromRoot(ref,{style:'drill',seed:'same',targetSeconds:150,include808:false,previous:p});
+  assert.notDeepEqual(structure(p),structure(alt));
+  assert.deepEqual(p.stops,alt.stops);
+});
+test('Chicago, Trap and combined score palettes move different masks and produce different scheduled drum events',()=>{
+  assert.deepEqual(rootComposerStyles.map(s=>s.id),['drill','trap','fusion']);
+  const variants=rootComposerStyles.map(({id})=>composeFromRoot(sparseSheet,{style:id,seed:'same',targetSeconds:150}));
+  assert.equal(new Set(variants.map(p=>JSON.stringify(structure(p)))).size,3);
+  const hits=variants.map(p=>{
+    const section=p.sections.find(s=>s.name==='Hook 1'), ctx=fakeContext();
+    schedulePattern(ctx,p,{at:0,startBar:section.startBar,endBar:section.startBar+1}).stop();
+    return JSON.stringify(ctx.scheduled);
+  });
+  assert.equal(new Set(hits).size,3);
+  assert.ok(variants[0].tracks.find(t=>t.id==='bass').slides.some(Boolean));
+  assert.ok(variants[2].tracks.some(t=>t.styles.includes('drill')&&t.styles.includes('hiphop')));
+});
+test('multiple roots all audibly contribute and saved root retains private ancestry',()=>{
+  const donorA={...sparseSheet,title:'Donor A',bpm:83,events:[{track:'kick',step:2,velocity:.95},{track:'snare',step:6,velocity:.91},{track:'hat',step:21,velocity:.76}]};
+  const donorB={...sparseSheet,title:'Donor B',bpm:127,events:[{track:'clap',step:3,velocity:.93},{track:'hat',step:18,velocity:.93},{track:'kick',step:22,velocity:.88}]};
+  const roots=[sparseSheet,donorA,donorB].map((data,i)=>({type:'sheet',id:`source-${i}`,title:data.title,data}));
+  const p=composeFromRoot(roots,{style:'fusion',seed:'all'});
+  assert.equal(p.bpm,89.25);
+  assert.deepEqual(p.roots.map(r=>r.id),['source-0','source-1','source-2']);
+  assert.ok(p.roots.every(r=>r.contributedHits>0));
+  assert.ok(p.sections.some(s=>s.motif==='B'&&s.sourceRootIds.length===3));
+  assert.ok(p.tracks.some(t=>t.steps.some((v,i)=>v>0&&t.sourceIndices[i]===1)));
+  assert.ok(p.tracks.some(t=>t.steps.some((v,i)=>v>0&&t.sourceIndices[i]===2)));
+  const chained=composeFromRoot({type:'pattern',id:'take-3',title:'My third take',data:p},{style:'trap',seed:'again'});
+  assert.deepEqual(chained.root.ancestry.map(r=>r.id),['source-0','source-1','source-2']);
+  assert.equal(chained.root.id,'take-3');
+  assert.equal(chained.root.kind,'pattern');
+  assert.equal(chained.root.tempo,89.25);
+});
+test('browser percussion hypotheses can become a round-trippable private rhythm sheet',()=>{
+  const result=rhythmSheetFromAnalysis({bpm:120,confidence:.62,duration:2,
+    percussion:[{at:0,kind:'kick',strength:.9},{at:.50,kind:'snare',strength:.8},{at:.76,kind:'hat',strength:.63}],
+    pauses:[{start:1,end:1.65}]},{title:'Local sketch'});
+  assert.equal(result.title,'Local sketch');
+  assert.deepEqual(result.events.map(x=>[x.track,x.step]),[['kick',0],['snare',4],['hat',6]]);
+  assert.deepEqual(result.stops,[{startStep:8,steps:5}]);
+  assert.deepEqual(readRhythmSheet(JSON.stringify(result)),result);
+  assert.equal(composeFromRoot(result).root.id,describeRoot(result).id);
+});
