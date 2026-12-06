@@ -1,5 +1,5 @@
 import { clock, readScore, makeScore, remixSegments } from './rebuild-logic.mjs';
-import { recordedInstruments } from './sample-instruments.mjs';
+import { recordedInstruments, resolveLanePatch } from './sample-instruments.mjs';
 import { wave } from './audio.js';
 import { createRebuildJobStore, classifyLocalRebuild, normalizeAnalysisSpan, REBUILD_AUDIO_LIMIT } from './rebuild-jobs.mjs';
 
@@ -267,11 +267,6 @@ function selectView(){
 }
 window.addEventListener('hashchange',selectView);
 selectView();
-function requestedTone(lane){
- const aliases={keys:'piano',melody:'piano',other:'piano',strings:'pad',closedhat:'hat'};
- const canonical=aliases[lane.instrument]||aliases[lane.id]||lane.instrument||lane.id;
- return allowedIds.includes(canonical)?canonical:'piano';
-}
 function setting(lane){
  if(lane.id==='vocals'){
   if(!lanePlan.has(lane.id))lanePlan.set(lane.id,{enabled:lane.hidden===false,id:'voice'});
@@ -279,9 +274,8 @@ function setting(lane){
  }
  if(!lanePlan.has(lane.id)){
   const suggested=lane.confidence>=.67&&lane.suggestions?.find(x=>allowedIds.includes(x.instrument));
-  // Vocals stay out of playback, New Beat and WAV until the person turns them on.
   const enabled=lane.hidden===true?false:lane.hidden===false?true:lane.id!=='vocals';
-  lanePlan.set(lane.id,{enabled,id:suggested?.instrument??requestedTone(lane),suggested:Boolean(suggested)});
+  lanePlan.set(lane.id,{enabled,id:suggested?.instrument??resolveLanePatch(lane),suggested:Boolean(suggested)});
  }
  return lanePlan.get(lane.id);
 }

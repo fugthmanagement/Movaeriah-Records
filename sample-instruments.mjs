@@ -17,6 +17,14 @@ export const recordedSamplerCredits=Object.freeze([
   {name:'FreePats Spanish Classical Guitar',author:'Roberto, FreePats',url:'https://freepats.zenvoid.org/Guitar/acoustic-guitar.html',license:'CC0-1.0'}
 ]);
 export const supportsRecordedInstrument=id=>own(patchDefinitions,known(id));
+const genericLaneAliases=Object.freeze({melody:'piano',other:'piano',closedhat:'hat'});
+export function resolveLanePatch(lane){
+  for(const id of [lane?.instrument,lane?.id]){
+    const patch=typeof id==='string'&&own(genericLaneAliases,id)?genericLaneAliases[id]:known(id);
+    if(typeof patch==='string'&&own(patchDefinitions,patch))return patch;
+  }
+  return 'piano';
+}
 export const hasInstrumentSample=(bank,id)=>Boolean(bank?.patches?.[known(id)]?.samples?.length);
 
 function abortError(signal){return signal?.reason??new DOMException('Sample loading was canceled.','AbortError');}
