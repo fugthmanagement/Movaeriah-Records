@@ -1,0 +1,70 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
+
+const source = readFileSync(new URL('../workspace.js',import.meta.url),'utf8');
+const markup = readFileSync(new URL('../workspace.html',import.meta.url),'utf8');
+class Element {
+  constructor(tag) { this.tagName=tag; this.children=[]; this.hidden=false; this.disabled=false; }
+  append(...items) { this.children.push(...items); }
+  replaceChildren(...items) { this.children=[...items]; }
+  reset() {}
+}
+async function page() {
+  const nodes = new Map([...markup.matchAll(/id="([^"]+)"/g)].map(([,id])=>[id,new Element(id)]));
+  const document = {getElementById:id=>nodes.get(id),createElement:tag=>new Element(tag)};
+  const found = [];
+  let claims = {}, changeAccount;
+  const sent = [];
+  const firestoreSdk = {
+    doc:(_,...segments)=>segments.join('/'), collection:(_,...segments)=>segments.join('/'),
+    getDoc:async()=>({data:()=>({focus:'Artist'})}),
+    setDoc:async(...args)=>sent.push(['setDoc',...args]), where:(...args)=>args,
+    query:(...args)=>args, limit:count=>count, serverTimestamp:()=>123,
+    getDocs:async q => (found.push(q), {docs:q[1][0] === 'status' && q[1][1] === '==' ? [{
+      id:'request1',data:()=>({artistId:'originalArtist',status:'submitted',title:'Original song',notes:'Original stems'})
+    }] : []})
+  };
+  const context = vm.createContext({
+    document, URL, console, FormData:class { constructor(form){this.form=form;} get(key){return this.form[key];} },
+    __mockAuth:{getAuth:()=>({currentUser:{getIdTokenResult:async()=>({claims})}})},
+    __connect:async (onChange,_,services)=>{changeAccount=onChange; services({firestoreSdk});return {};}
+  });
+  const script = source.replace(/import \{connectAccount\}[^\n]+/,'const connectAccount = __connect;')
+    .replace(/import \{productionQueueEnabled\}[^\n]+/,'const productionQueueEnabled = true;')
+    .replace(/await import\('https:[^']+'\)/,'__mockAuth');
+  await vm.runInContext('(async()=>{'+script+'})()',context);
+  return {nodes,found,sent, signIn: async (account=null,customClaims={})=>{
+    claims=customClaims;await changeAccount(account); },
+    switchTo:async value=>nodes.get('role').onchange({target:{value}})};
+}
+test('signed-out state has no producer or artist data requests',async()=>{
+  const x=await page(); await x.signIn();
+  assert.equal(x.nodes.get('login').hidden,false);
+  assert.equal(x.nodes.get('member').hidden,true);
+  assert.equal(x.found.length,0);
+});
+test('self-selected producer focus never queries other artists’ requests', async()=>{
+  const x=await page(); await x.signIn({uid:'self',email:'self@example.test',admin:false});
+  await x.switchTo('Producer');
+  assert.match(x.nodes.get('producerHelp').textContent,/approval is required/);
+  assert.ok(x.found.every(q=>q[1][0]==='artistId' && q[1][2]==='self'));
+});
+test('trusted producer sees queue metadata but preview is not offered before claim', async()=>{
+  const x=await page(); await x.signIn({uid:'trusted',email:'trusted@example.test',admin:false},{producer:true});
+  await x.switchTo('Producer');
+  assert.ok(x.found.some(q=>q[1][0]==='status' && q[1][2]==='submitted'));
+  const entry=x.nodes.get('openList').children[0];
+  assert.ok(entry.children.some(child=>child.textContent==='Claim request'));
+  assert.ok(!entry.children.some(child=>child.textContent==='Load original audio'));
+});
+test('admin defaults to Admin and selecting Artist does not rewrite profile claims', async()=>{
+  const x=await page(); await x.signIn({uid:'admin',email:'admin@example.test',admin:true},{admin:true});
+  assert.equal(x.nodes.get('role').value,'Admin');
+  assert.equal(x.nodes.get('adminDesk').hidden,false);
+  await x.switchTo('Artist');
+  assert.equal(x.nodes.get('upload').hidden,false);
+  assert.equal(x.nodes.get('adminDesk').hidden,true);
+  assert.equal(x.sent.length,0);
+});
