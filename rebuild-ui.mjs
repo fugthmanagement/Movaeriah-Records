@@ -821,9 +821,9 @@ async function stemMix(download=false,quick=false){
   if(!Offline)throw Error('This browser cannot render a local WAV mix.');
   const context=new Offline(2,Math.max(1,Math.round(MIX_RATE*duration)),MIX_RATE);
   const includes=SOURCE_ROLES.filter(r=>modes[r]==='source'&&(!directSourceRoles||directSourceRoles.includes(r)));
-  // For a full selected source range, take edited notes from that analysis
-  // only, even if a second analyzed range overlaps it.
-  const windowItems=scope==='window'?[s]:segments.filter(part=>part.origin?.offset===source.offset&&part.origin?.span===source.span);
+  // The global edited timeline includes locked notes from prior passes.
+  // Use it for a full range; a short comparison follows the selected window.
+  const windowItems=scope==='window'?[s]:segments;
   const events=activeEvents(windowItems,from,to,l=>modes[laneRole(l)]==='notes');
   message(download?'Rendering WAV locally…':'Preparing the mix locally…');
   const ids=[...new Set(events.map(e=>e.id))],sampler=await audioModule();
