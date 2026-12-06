@@ -195,6 +195,7 @@ async function enhanceResult(result,stems,signal,offset=0,localSegments=result.s
  const blob=stems.find(x=>x.name==='other')?.blob;
  if(!blob)return {result,enhanced:false};
  const {refinePitchNotes}=await import('./rebuild-basic-pitch.mjs');
+ const {applyAccompaniment}=await import('./rebuild-accompaniment.mjs');
  const end=localSegments.at(-1).end;
  const notes=[];
  for(let at=offset;at<end-.13;at+=30){
@@ -212,7 +213,7 @@ async function enhanceResult(result,stems,signal,offset=0,localSegments=result.s
   });
   if(!owned.length)return s;
   enhanced=true;
-  return {...s,lanes:s.lanes.map(l=>l.id==='melody'?{...l,notes:owned,confidence:owned.reduce((n,x)=>n+x.confidence,0)/owned.length}:l)};
+  return {...s,lanes:applyAccompaniment(s.lanes,owned)};
  });
  return {result:{...result,segments},enhanced};
 }
@@ -574,7 +575,9 @@ function drawLanes(){
   choice.value=tone;choice.onchange=()=>{pref.id=choice.value;pref.suggested=false;stop();queueLocalSave();};
   const confidence=Number.isFinite(l.confidence)?' · '+(l.confidence>=.67?'clearer':'estimate'):'';
   const name=l.label;
-  wrap.append(flag,node('span',name+confidence+(pref.suggested?' · suggested patch, not source ID':'')),choice);return wrap;
+  const tag=pref.suggested?' · suggested patch, not source ID':l.uncertain?' · stand-in patch, instrument not identified':'';
+  const label=node('span',name+confidence+tag);if(l.evidence)label.title=l.evidence;
+  wrap.append(flag,label,choice);return wrap;
  }));
 }
 function editorField(label,v,min,max,step,action){

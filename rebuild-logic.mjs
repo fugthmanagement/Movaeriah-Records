@@ -24,7 +24,7 @@ export function readScore(input){
    }):undefined;
    return {id,label:clean(l.label)||id,instrument:id==='vocals'?'voice':clean(l.instrument,30)||id,
     confidence:Number.isFinite(l.confidence)?limit(l.confidence,0,1):undefined,
-    ...(typeof l.hidden==='boolean'?{hidden:l.hidden}:{}),...(activity?{activity}:{}),notes};
+    ...(typeof l.hidden==='boolean'?{hidden:l.hidden}:{}),...(l.uncertain===true?{uncertain:true}:{}),...(l.uncertain===true&&clean(l.evidence,160)?{evidence:clean(l.evidence,160)}:{}),...(activity?{activity}:{}),notes};
   });
   return {id:'segment:'+i,start:s.start,end:s.end,lanes,kept:s.kept===true};
  });
