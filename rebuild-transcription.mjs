@@ -6,8 +6,18 @@ export const TRANSCRIPTION_LANES = Object.freeze([
   Object.freeze({ id:'snare', label:'Snare', instrument:'snare', role:'drums' }),
   Object.freeze({ id:'hat', label:'Hi-hat', instrument:'hat', role:'drums' }),
   Object.freeze({ id:'bass', label:'Bass', instrument:'bass', role:'bass' }),
-  Object.freeze({ id:'melody', label:'Pitched layer', instrument:'piano', role:'other' })
+  Object.freeze({ id:'melody', label:'Pitched layer', instrument:'piano', role:'other' }),
+  Object.freeze({ id:'vocals', label:'Vocals', instrument:'piano', role:'vocals' })
 ]);
+// Below this level the vocal stem is treated as separation bleed, not a performance.
+export const VOCAL_ENERGY_FLOOR = 0.006;
+function stemEnergy(samples, rate, start, end) {
+  if(!samples?.length) return 0;
+  const a=Math.max(0,Math.floor(start*rate)), b=Math.min(samples.length,Math.ceil(end*rate));
+  let sum=0;
+  for(let i=a;i<b;i++) sum+=samples[i]*samples[i];
+  return Math.sqrt(sum/Math.max(1,b-a));
+}
 const limit = (n, a, b) => Math.min(b, Math.max(a, n));
 const num = (x, def) => typeof x === 'number' && Number.isFinite(x) ? x : def;
 const ms = x => Math.round(x * 1000) / 1000;
@@ -395,7 +405,8 @@ export function transcribeSegmentPCM(source, start, end, index, inputSettings = 
   const drums=drumHits(source.drums,rate,start,end,settings);
   const texture={};
   const noteMap={...drums,bass:pitched(source.bass,rate,start,end,settings,true),
-    melody:pitched(source.other,rate,start,end,settings,false,texture)};
+    melody:pitched(source.other,rate,start,end,settings,false,texture),
+    vocals:stemEnergy(source.vocals,rate,start,end)>=VOCAL_ENERGY_FLOOR ? pitched(source.vocals,rate,start,end,settings,false,{}) : []};
   const lanes=TRANSCRIPTION_LANES.map(base=>{
     const notes=noteMap[base.id].flatMap(n=>{
       const uncertain=n.confidence<settings.confidenceFloor;
@@ -435,11 +446,14 @@ async function decodeStems(stems, options) {
   if(!Offline) throw Error('This browser cannot decode the separated audio.');
   const context=new Offline(1,1,TRANSCRIPTION_SAMPLE_RATE);
   const source={sampleRate:TRANSCRIPTION_SAMPLE_RATE,duration:0};
-  const wanted=['drums','bass','other'];
+  const wanted=['drums','bass','other','vocals'];
+  const has=name=>stems.some(s=>String(s?.name ?? s?.id ?? '').toLowerCase()===name && s.blob instanceof Blob);
+  const total=wanted.filter(name=>name!=='vocals' || has('vocals')).length;
   let done=0;
   for(const name of wanted){
     check(options.signal);
     const stem=stems.find(s=>String(s?.name ?? s?.id ?? '').toLowerCase()===name);
+    if(name==='vocals' && !(stem?.blob instanceof Blob)) continue;
     if(!(stem?.blob instanceof Blob)) throw Error('The '+name+' stem is missing.');
     const decoded=await context.decodeAudioData(await stem.blob.arrayBuffer());
     check(options.signal);
@@ -454,7 +468,7 @@ async function decodeStems(stems, options) {
       source[name]=mono<first*.10 ? left.slice() : mix;
     }
     source.duration=Math.max(source.duration,decoded.duration);
-    options.onProgress?.({phase:'decode',progress:++done/wanted.length});
+    options.onProgress?.({phase:'decode',progress:++done/total});
   }
   return source;
 }

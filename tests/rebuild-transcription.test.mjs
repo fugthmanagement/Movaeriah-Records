@@ -227,3 +227,20 @@ test('timbre suggestions are alternatives and disputed notes remain editable whe
   }
   assert.ok(changed>0);
 });
+
+test('a vocal stem becomes its own Vocals lane, and a near-silent vocal stem adds no notes',()=>{
+  const base=fixture(), size=base.other.length;
+  const vocals=new Float32Array(size);
+  const f=440*2**((69-69)/12);
+  for(let i=Math.ceil(.8*rate);i<2.2*rate;i++){const t=i/rate-.8,a=Math.min(1,t/.02,(1.4-t)/.03);vocals[i]+=.3*a*Math.sin(2*Math.PI*f*t);}
+  const withVoice=transcribePCM({...base,vocals});
+  const lane=noteLane(withVoice.segments[0],'vocals');
+  assert.ok(lane&&lane.notes.length>0,'vocal stem should produce notes');
+  assert.ok(near(lane.notes,69,.8,.12));
+  assert.equal(lane.role,'vocals');
+  assert.ok(!noteLane(withVoice.segments[0],'melody').notes.some(n=>n.pitch===69&&Math.abs(n.start-.8)<.1),'vocal pitch must not leak into the instrument melody lane');
+  const quiet=new Float32Array(size);
+  for(let i=0;i<size;i++)quiet[i]=.002*Math.sin(i*.3);
+  assert.equal(noteLane(transcribePCM({...base,vocals:quiet}).segments[0],'vocals').notes.length,0);
+  assert.equal(noteLane(transcribePCM(base).segments[0],'vocals').notes.length,0);
+});

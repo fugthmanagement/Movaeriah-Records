@@ -212,7 +212,9 @@ function requestedTone(lane){
 function setting(lane){
  if(!lanePlan.has(lane.id)){
   const suggested=lane.confidence>=.67&&lane.suggestions?.find(x=>allowedIds.includes(x.instrument));
-  lanePlan.set(lane.id,{enabled:true,id:suggested?.instrument??requestedTone(lane),suggested:Boolean(suggested)});
+  // Vocals stay out of playback, New Beat and WAV until the person turns them on.
+  const enabled=lane.hidden===true?false:lane.hidden===false?true:lane.id!=='vocals';
+  lanePlan.set(lane.id,{enabled,id:suggested?.instrument??requestedTone(lane),suggested:Boolean(suggested)});
  }
  return lanePlan.get(lane.id);
 }
@@ -425,7 +427,8 @@ function drawLanes(){
   }
   choice.value=tone;choice.onchange=()=>{pref.id=choice.value;pref.suggested=false;stop();queueLocalSave();};
   const confidence=Number.isFinite(l.confidence)?' · '+(l.confidence>=.67?'clearer':'estimate'):'';
-  wrap.append(flag,node('span',l.label+confidence+(pref.suggested?' · suggested patch, not source ID':'')),choice);return wrap;
+  const name=l.id==='vocals'?(pref.enabled?'Vocals · shown':'Vocals · hidden (tick to include)'):l.label;
+  wrap.append(flag,node('span',name+confidence+(pref.suggested?' · suggested patch, not source ID':'')),choice);return wrap;
  }));
 }
 function editorField(label,v,min,max,step,action){
@@ -591,7 +594,7 @@ function saveBlob(blob,name){
  setTimeout(()=>URL.revokeObjectURL(url),12000);
 }
 function sheetFor(title,part){
- const filtered=part.map(s=>({...s,lanes:s.lanes.filter(l=>setting(l).enabled).map(l=>({...l,instrument:setting(l).id}))}));
+ const filtered=part.map(s=>({...s,lanes:s.lanes.filter(l=>setting(l).enabled||l.id==='vocals').map(l=>({...l,instrument:setting(l).id,hidden:!setting(l).enabled}))}));
  return makeScore(title,filtered,bpm);
 }
 function exportScore(title,part){

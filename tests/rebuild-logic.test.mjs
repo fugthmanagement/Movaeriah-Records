@@ -25,3 +25,12 @@ test('malformed note bounds, duplicate lanes and overlapping windows reject',()=
  assert.throws(()=>makeScore('bad',[{...s,lanes:[...s.lanes,...s.lanes]}],100),/lane/);
  assert.throws(()=>makeScore('bad',[s,s],100),/window/);
 });
+
+test('a hidden vocals lane survives a note-sheet round trip',async()=>{
+  const {makeScore,readScore}=await import('../rebuild-logic.mjs');
+  const lane=(id,hidden)=>({id,label:id,instrument:'piano',...(hidden?{hidden:true}:{}),notes:[{start:.5,duration:.4,pitch:60,velocity:.7}]});
+  const score=makeScore('t',[{start:0,end:5,lanes:[lane('melody'),lane('vocals',true)]}],90);
+  const back=readScore(JSON.parse(JSON.stringify(score)));
+  assert.equal(back.segments[0].lanes.find(l=>l.id==='vocals').hidden,true);
+  assert.equal('hidden' in back.segments[0].lanes.find(l=>l.id==='melody'),false);
+});
