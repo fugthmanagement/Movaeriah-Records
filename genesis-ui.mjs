@@ -6,6 +6,7 @@ const $ = id => document.getElementById(id);
 const prefsKey = 'movaeriah-genesis-q-v1';
 const debugKey = 'movaeriah-genesis-inspector-v1';
 const feedbackKey = 'movaeriah-genesis-feedback-v1';
+const hostedStemSplitVerified = true;
 const durationOf = p => p.bars * 240 / p.bpm;
 const clock = s => Math.floor(s/60) + ':' + String(Math.floor(s%60)).padStart(2,'0');
 const labelFor = id => genres.find(g => g.id === id)?.label || 'Blend';
@@ -14,7 +15,7 @@ const save = (key, value) => { try { localStorage.setItem(key, JSON.stringify(va
 const status = value => { if ($('status')) $('status').textContent = value; };
 const errorText = e => e instanceof Error ? e.message : String(e);
 const element = (tag, text, clazz) => { const x = document.createElement(tag); if (text !== undefined) x.textContent = text; if (clazz) x.className = clazz; return x; };
-let audio, playing, playingTimer;
+let audio, playing, playingTimer, nowPlaying, playEpoch=0;
 async function audioContext() {
   const Audio = window.AudioContext || window.webkitAudioContext;
   if (!Audio) throw Error('This browser does not support Web Audio.');
@@ -23,6 +24,7 @@ async function audioContext() {
   return audio;
 }
 function stop() {
+  playEpoch++; nowPlaying=undefined;
   clearTimeout(playingTimer);
   playing?.stop();
   playing = undefined;
@@ -30,13 +32,16 @@ function stop() {
 }
 async function play(pattern, label, startBar = 0) {
   stop();
+  const epoch = playEpoch;
   const context = await audioContext();
-  stop();
+  if(epoch !== playEpoch) return;
   $('original')?.pause();
-  playing = schedulePattern(context, pattern, { at:context.currentTime + .06,startBar });
+  $('stem-results')?.querySelectorAll('audio').forEach(p=>p.pause());
+  nowPlaying={pattern,startBar,at:context.currentTime+.06};
+  playing = schedulePattern(context, pattern, { at:nowPlaying.at,startBar });
   if ($('stop')) $('stop').disabled = false;
   status('Playing ' + label + ' · ' + clock(durationOf(pattern)) + (startBar ? ' · from bar ' + (startBar+1) : ''));
-  playingTimer = setTimeout(() => { playing = undefined; if ($('stop')) $('stop').disabled = true; status('Playback finished.'); }, 1000 * (playing.duration + .45));
+  playingTimer = setTimeout(() => { playing = undefined; nowPlaying=undefined; if ($('stop')) $('stop').disabled = true; status('Playback finished.'); }, 1000 * (playing.duration + .45));
 }
 const samples = [
   ['Blue Line After Dark','drill',144,'Dark bell tones, a half-time snare and sliding low-end.'],
@@ -171,7 +176,69 @@ function showGenesis() {
   const query = new URLSearchParams(location.search);
   addGenreOptions($('genre'));
   let pattern, analysis, bar = 0, recording, recordTimeout, referenceRevision = 0, pendingMic = false, isAdmin = false;
-  let referenceURL, history = [], activeUsesReference = false, activeSources = [];
+  let referenceURL, history = [], activeUsesReference = false, activeSources = [], playbackStep=-1;
+  let pickedStemFile, stems=[], stemAbort, stemURLs=[], stemSource;
+  const stemText=text=>{ $('stem-status').textContent=text; };
+  const stemBrowserAvailable=hostedStemSplitVerified || ['localhost','127.0.0.1'].includes(location.hostname);
+  if(!stemBrowserAvailable){
+    $('stems').querySelectorAll('[data-split-control]').forEach(el=>el.hidden=true);
+    stemText('The browser splitter is not ready on this site. You can still import audio into Reference A/B.');
+  }
+  const svgNS='http://www.w3.org/2000/svg';
+  const colors={keys:'#ffc48c',bass:'#ff88ad',sax:'#a9b3ff',guitar:'#77d7b2'};
+  const svg=(kind,attrs={})=>{const x=document.createElementNS(svgNS,kind);for(const [key,value] of Object.entries(attrs)) x.setAttribute(key,value);return x;};
+  const pitchName=n=>['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'][((n%12)+12)%12]+(Math.floor(n/12)-1);
+  const barSection=()=>[...(pattern.sections || [])].reverse().find(section=>section.startBar<=bar);
+  function drawRoll() {
+    const target=$('note-roll'), x0=46, width=500, h=190, lo=24, hi=95, top=12;
+    const title=svg('title',{id:'note-title'});
+    const section=barSection();
+    title.textContent='Beat notes for bar '+(bar+1)+(section?' in '+section.name:'');
+    const nodes=[title];
+    for(let pitch=24;pitch<=84;pitch+=12) {
+      const y=top+(hi-pitch)*h/(hi-lo);
+      nodes.push(svg('path',{d:'M '+x0+' '+y+' h '+width,stroke:'#4b4052','stroke-width':'.6'}));
+      const label=svg('text',{x:7,y:y+4,fill:'#d1c5d2','font-size':13});
+      label.textContent=pitchName(pitch);nodes.push(label);
+    }
+    for(let step=0;step<=16;step++) {
+      const x=x0+step*width/16;
+      nodes.push(svg('path',{d:'M '+x+' '+top+' v '+h,stroke:step%4===0?'#61546a':'#31293a','stroke-width':'.8'}));
+    }
+    for(const row of pattern.tracks.filter(t=>colors[t.id]&&!t.mute)) for(let step=0;step<16;step++) {
+      const i=bar*16+step;
+      if(!(row.steps[i]>0))continue;
+      const notes=[row.notes?.[i],...(Array.isArray(row.chords?.[i])?row.chords[i]:[])].filter(Number.isFinite);
+      for(const [j,pitch] of [...new Set(notes)].entries()) {
+        const note=svg('rect',{x:x0+step*width/16+2,y:top+(hi-Math.max(lo,Math.min(pitch,hi)))*h/(hi-lo)-3,width:width/16-4,height:j===0?7:4,rx:2,fill:colors[row.id],
+          class:'piano-note','data-track':row.id,'data-pitch':pitch,'data-step':step});
+        const tip=svg('title');tip.textContent=row.label+' · '+pitchName(pitch)+' · step '+(step+1);note.append(tip);nodes.push(note);
+      }
+    }
+    const line=svg('path',{id:'roll-playhead',d:'M '+x0+' '+top+' v '+h,stroke:'#fff4b7','stroke-width':2,visibility:'hidden'});
+    nodes.push(line);target.replaceChildren(...nodes);
+  }
+  function previewCurrent(label='your arrangement',atBar=0) { void play(pattern,label,atBar).catch(e=>status(errorText(e))); }
+  setInterval(()=>{
+    const session=nowPlaying;
+    if(!session || session.pattern!==pattern) {
+      if(playbackStep!==-1){playbackStep=-1;$('roll-playhead')?.setAttribute('visibility','hidden');$('sequencer').querySelectorAll('[data-beat-on]').forEach(el=>el.removeAttribute('data-beat-on'));}
+      return;
+    }
+    const steps=Math.max(0,(audio.currentTime-session.at)*pattern.bpm/15)+session.startBar*16;
+    const atBar=Math.min(pattern.bars-1,Math.floor(steps/16));
+    if($('follow').checked && atBar!==bar){bar=atBar;draw();}
+    const line=$('roll-playhead');
+    if(line) {
+      line.setAttribute('d','M '+(46+(steps%16)*500/16)+' 12 v 190');
+      line.setAttribute('visibility',atBar===bar?'visible':'hidden');
+    }
+    if(playbackStep!==Math.floor(steps)){
+      playbackStep=Math.floor(steps);
+      $('sequencer').querySelectorAll('[data-beat-on]').forEach(el=>el.removeAttribute('data-beat-on'));
+      if(atBar===bar) $('sequencer').querySelectorAll('[data-step="'+(playbackStep%16)+'"]').forEach(el=>el.dataset.beatOn='true');
+    }
+  },75);
   const selected = new Set();
   const library = new Map(samples.map(([name,genre,bpm])=>['sample:'+name,{name,genre,bpm}]));
   const blendStatus = value => { $('blend-status').textContent = value; };
@@ -194,13 +261,17 @@ function showGenesis() {
       for (let step = 0; step < 16; step++) {
         const i = bar*16+step;
         const button = element('button',track.steps[i] > 0 ? '●' : '·');
+        button.dataset.step=step;
         button.setAttribute('aria-label',track.label + ', bar ' + (bar+1) + ', step ' + (step+1));
         button.setAttribute('aria-pressed',String(track.steps[i] > 0));
         button.onclick = () => {
           track.steps[i] = track.steps[i] > 0 ? 0 : .8;
           button.textContent = track.steps[i] > 0 ? '●' : '·';
           button.setAttribute('aria-pressed',String(track.steps[i] > 0));
-          stop(); status('Step updated. Play to hear your edit.');
+          if(track.steps[i]>0 && !Number.isFinite(track.notes?.[i]) && colors[track.id]) {
+            track.notes ??= [];track.notes[i]=track.id==='bass'?36:track.id==='sax'?62:48;
+          }
+          drawRoll();stop(); status('Step updated. Play to hear your edit.');
         };
         grid.append(button);
       }
@@ -209,8 +280,9 @@ function showGenesis() {
     $('bar').value = 'Bar ' + (bar+1) + ' of ' + pattern.bars;
     $('prev').disabled = bar === 0;
     $('next').disabled = bar >= pattern.bars-1;
-    const currentSection = [...(pattern.sections || [])].reverse().find(section => section.startBar <= bar);
+    const currentSection=barSection();
     if (currentSection) $('section').value = currentSection.startBar;
+    drawRoll();
   }
   function inspect(event,reward,previous) {
     const note = {event,at:new Date().toISOString(),pattern:{genre:pattern.genre,bpm:pattern.bpm,bars:pattern.bars,seed:pattern.seed,variant:pattern.variant}, sourceCount:activeSources.length};
@@ -229,10 +301,17 @@ function showGenesis() {
   function showPattern(next,{usesReference=false,sources=[],event='generateArrangement',reward,previous,saveToHistory=true} = {}) {
     stop(); bar=0; pattern=next; activeUsesReference=usesReference; activeSources=sources;
     const sections = (pattern.sections || [{name:'Arrangement',startBar:0}]).map(section=>{
-      const option = element('option',section.name + ' · bar ' + (section.startBar+1));
+      const option = element('option',section.name + (section.motif?' · '+section.motif:'') + ' · bar ' + (section.startBar+1));
       option.value = section.startBar; return option;
     });
     $('section').replaceChildren(...sections);
+    $('form-map').textContent=(next.sections||[]).map(s=>s.name+(s.motif?' ('+s.motif+')':'')).join(' → ');
+    $('blend-sources').hidden=!sources.length;
+    const sourceName=(source,i)=>source?.displayName || labelFor(source?.genre)+' #'+(i+1);
+    $('blend-sources').textContent=sources.length?'Sources: '+sources.map(sourceName).join(' + '):'';
+    $('source-details').hidden=!next.sourceFeatures?.length;
+    $('source-parts').replaceChildren(...(next.sourceFeatures||[]).map(f=>element('li',
+      sourceName(sources[f.index]||f,f.index)+' · '+f.bpm+' BPM · '+(f.tracks||[]).slice(0,5).join(', ')+' · '+f.drumHits+' drum hits / '+f.melodyHits+' pitched hits placed')));
     draw(); inspect(event,reward,previous);
     status(labelFor(pattern.genre) + ' · ' + pattern.bpm + ' BPM · ' + clock(durationOf(pattern)) + ' · ' + pattern.bars + ' bars');
     $('comparison').textContent = usesReference ? 'This version uses the reference rhythm. Listen A/B, then retry if the groove is off.' :
@@ -241,10 +320,11 @@ function showGenesis() {
     $('remake').disabled = !analysis;
     if (saveToHistory) void archive(pattern).catch(()=>blendStatus('Could not save this take on this device. You can still download it.'));
   }
-  function generate(seed = newSeed(),usesReference=false,event='generateArrangement',saveToHistory=true) {
+  function generate(seed = newSeed(),usesReference=false,event='generateArrangement',saveToHistory=true, distinct=false) {
     const bpm = Math.min(190,Math.max(55,Number($('bpm').value) || standardTempo()));
     $('bpm').value = bpm;
-    showPattern(generateArrangement({genre:$('genre').value,bpm,seed,targetSeconds:totalSeconds(),preferences,
+    const previous = distinct && pattern?.genre === $('genre').value ? pattern : undefined;
+    showPattern(generateArrangement({genre:$('genre').value,bpm,seed,targetSeconds:totalSeconds(),preferences,previous,
       ...(usesReference ? refsOptional() : {})}),{usesReference,event,saveToHistory});
   }
   function rowPick(id,name,meta,load) {
@@ -285,19 +365,102 @@ function showGenesis() {
     const picked = [...selected].map(id=>{
       if(library.has(id)) {
         const {name,genre,bpm}=library.get(id);
-        return generateArrangement({seed:name,genre,bpm,targetSeconds:150});
+        return {...generateArrangement({seed:name,genre,bpm,targetSeconds:150}),displayName:name};
       }
-      return history.find(entry=>'take:'+entry.id===id)?.pattern;
+      const take=history.find(entry=>'take:'+entry.id===id);
+      return take?{...take.pattern,displayName:take.name}:null;
     }).filter(Boolean);
     if(!picked.length) return;
     try {
-      const options={seed:newSeed(),bpm:Number($('bpm').value),targetSeconds:totalSeconds(),preferences};
+      const options={seed:newSeed(),targetSeconds:totalSeconds(),preferences,previous:pattern?.variant==='blend'?pattern:undefined};
       showPattern(blendPatterns(picked,options),{sources:picked,event:'blendPatterns'});
-      blendStatus('Blended '+picked.length+' '+(picked.length===1?'beat':'beats')+'. Play the new arrangement in Beat Lab.');
+      blendStatus('Blended '+picked.length+' '+(picked.length===1?'beat':'beats')+'. The new arrangement is playing in Beat Lab.');
+      previewCurrent('the new blend');
     } catch(e) { blendStatus(errorText(e)); }
   };
   drawHistory();
   void reload().catch(()=>blendStatus('Beat history is not available in this browser.'));
+  const stemLabel=name=>({drums:'Drums',bass:'Bass',vocals:'Vocals',other:'Other instruments'})[name]||name;
+  function clearStems() {
+    for(const el of $('stem-results').querySelectorAll('audio')) el.pause();
+    for(const uri of stemURLs) URL.revokeObjectURL(uri);
+    stemURLs=[]; stems=[]; stemSource=undefined; $('stem-results').replaceChildren();
+    $('use-stems').disabled=$('export-stems').disabled=true;
+  }
+  function pickForSeparation(file) {
+    if(stemAbort || !stemBrowserAvailable) return;
+    if(file!==pickedStemFile) clearStems();
+    pickedStemFile=file;
+    $('split').disabled=!file;
+    if(file) stemText((file.name || 'Microphone recording')+' selected. Tap Split to start.');
+    else stemText('Pick an audio file up to 60 seconds and 24 MB.');
+  }
+  $('stem-file').onchange=()=>{
+    const file=$('stem-file').files[0];$('stem-file').value='';
+    if(file)pickForSeparation(file);
+  };
+  $('cancel-split').onclick=()=>stemAbort?.abort();
+  $('split').onclick=async()=>{
+    if(!stemBrowserAvailable || !pickedStemFile || stemAbort)return;
+    clearStems();
+    const chosen=pickedStemFile, controller=new AbortController();
+    stemAbort=controller;
+    $('split').disabled=$('stem-file').disabled=true; $('cancel-split').disabled=false;
+    const progress=$('stem-progress');progress.hidden=false;progress.removeAttribute('value');
+    stemText('Preparing the local model…');
+    try {
+      const {separateStems}=await import('./stem-engine.mjs');
+      const result=await separateStems(chosen,{signal:controller.signal,onProgress(update){
+        if(controller.signal.aborted)return;
+        if(typeof update==='string')stemText(update);
+        else if(update && typeof update==='object'){
+          stemText(update.message||({decode:'Reading the audio…',download:'Downloading the separation model…',load:'Loading the model on this device…',separate:'Separating drums, bass, vocals, and instruments…',encode:'Preparing four WAV files…'})[update.phase]||'Processing your audio on this device…');
+          const ratio=update.progress;
+          if(Number.isFinite(ratio))progress.value=Math.max(0,Math.min(1,ratio));else progress.removeAttribute('value');
+        }
+      }});
+      if(controller.signal.aborted)throw new DOMException('Cancelled','AbortError');
+      if(result?.length!==4 || !['vocals','drums','bass','other'].every(name=>result.some(s=>s.name===name&&s.blob instanceof Blob&&s.blob.size>44))) throw Error('The model did not return all four audio files.');
+      stems=result;stemSource=chosen;
+      for(const stem of stems){
+        const card=element('div'), listen=element('audio'), dl=element('button','Download WAV');
+        const uri=URL.createObjectURL(stem.blob);stemURLs.push(uri);
+        listen.preload='none';listen.controls=true;listen.src=uri;listen.setAttribute('aria-label',stemLabel(stem.name)+' stem');
+        listen.onplay=()=>{
+          stop();$('original').pause();
+          $('stem-results').querySelectorAll('audio').forEach(audio=>{if(audio!==listen)audio.pause();});
+        };
+        dl.onclick=()=>download(stem.blob,'movaeriah-'+stem.name+'.wav');
+        card.append(element('h3',stemLabel(stem.name)),listen,dl);$('stem-results').append(card);
+      }
+      $('use-stems').disabled=$('export-stems').disabled=false;
+      stemText('Four stems ready. Listen, download, or use drums and bass to guide a new beat.');
+    } catch(e) { stemText(controller.signal.aborted ? 'Stem split cancelled.' : errorText(e)); }
+    finally {stemAbort=undefined;progress.hidden=true;$('cancel-split').disabled=true;$('stem-file').disabled=false;$('split').disabled=!pickedStemFile;}
+  };
+  $('use-stems').onclick=async()=>{
+    if(!stemSource || stems.length!==4)return;
+    const source=stemSource, current=stems;
+    const control=$('use-stems');control.disabled=true;
+    try {
+      const drums=await readAudio(current.find(s=>s.name==='drums').blob);
+      const bass=await readAudio(current.find(s=>s.name==='bass').blob);
+      if(current!==stems)return;
+      setReference({...drums,pitchHints:bass.pitchHints},(source.name||'Recording')+' · separated drums and bass',source);
+      location.hash='pattern';
+      previewCurrent('the new stem-guided remake');
+    } catch(e){stemText(errorText(e));} finally{control.disabled=stems.length!==4;}
+  };
+  $('export-stems').onclick=async()=>{
+    if(stems.length!==4)return;
+    const current=stems, control=$('export-stems');control.disabled=true;
+    try {
+      const tracks=[];
+      for(const stem of current)tracks.push({name:stemLabel(stem.name),kind:'Backing',offset:0,volume:1,mute:false,blob:await asData(stem.blob)});
+      download(new Blob([JSON.stringify({version:1,title:'Separated stems',cues:[],tracks})],{type:'application/json'}),'movaeriah-separated-stems.movaeriah');
+      stemText('Four aligned WAV layers exported. Open the package in Studio → Generator → Open session file.');
+    } catch(e){stemText(errorText(e));} finally{control.disabled=stems.length!==4;}
+  };
   function setAudioSource(blob) {
     const player=$('original');
     player.pause(); player.removeAttribute('src');
@@ -309,7 +472,7 @@ function showGenesis() {
     if (referenceURL) player.src=referenceURL;
     player.load();
   }
-  $('original').onplay=()=>{stop(); status('Playing the original reference.');};
+  $('original').onplay=()=>{stop();$('stem-results').querySelectorAll('audio').forEach(el=>el.pause());status('Playing the original reference.');};
   $('remake').onclick=()=>{ if(analysis) generate(undefined,true,'reference → generateArrangement'); };
   $('compare-play').onclick=()=>{ if(activeUsesReference) play(pattern,'the Genesis remake').catch(e=>status(errorText(e))); };
   $('compare-retry').onclick=()=>{ if(activeUsesReference) retry(); };
@@ -320,6 +483,7 @@ function showGenesis() {
   function setReference(result, name, source) {
     analysis = result;
     setAudioSource(source);
+    if(source && source!==stemSource)pickForSeparation(source);
     if (result.bpm >= 55 && result.bpm <= 190) $('bpm').value = Math.round(result.bpm);
     $('reference-info').textContent = name + ' · ' + result.onsets.length + ' timing marks · ' + result.pauses.length + ' pauses' + (result.bpm ? ' · ~' + Math.round(result.bpm) + ' BPM' : ' · no reliable tempo') + (result.percussion?.length ? ' · '+result.percussion.length+' drum hints' : '') + (result.pitchHints?.length ? ' · '+result.pitchHints.length+' pitch estimates' : '');
     $('clear').disabled = false;
@@ -381,12 +545,12 @@ function showGenesis() {
     finally { pendingMic = false; }
   };
   $('genre').onchange = () => { $('bpm').value=standardTempo(); };
-  $('generate').onclick = () => generate();
-  $('play').onclick = () => play(pattern,'your arrangement',bar).catch(e => status(errorText(e)));
+  $('generate').onclick = () => {generate(undefined,false,'random new arrangement',true,true);previewCurrent('the new beat');};
+  $('play').onclick = () => previewCurrent('your arrangement',bar);
   $('stop').onclick = () => { stop(); status('Playback stopped.'); };
-  $('prev').onclick = () => { if (bar > 0) { bar--; draw(); } };
-  $('next').onclick = () => { if (bar + 1 < pattern.bars) { bar++; draw(); } };
-  $('section').onchange = () => { bar=Number($('section').value); draw(); };
+  $('prev').onclick = () => { if (bar > 0) { if(playing) $('follow').checked=false; bar--; draw(); } };
+  $('next').onclick = () => { if (bar + 1 < pattern.bars) { if(playing) $('follow').checked=false; bar++; draw(); } };
+  $('section').onchange = () => { if(playing) $('follow').checked=false; bar=Number($('section').value); draw(); };
   function rate(reward,previous) {
     const current=read(prefsKey,preferences);
     if(current && typeof current==='object' && !Array.isArray(current)) preferences=current;
@@ -406,6 +570,7 @@ function showGenesis() {
       const next=sources.length ? blendPatterns(sources,options) : retryPattern(previous,options);
       showPattern(next,{usesReference,sources,event:'updatePreference -1 → distinct retry',reward:-1,previous});
       if(usesReference) $('comparison').textContent='New remake ready. Switch between A and B to compare; the rejected groove was down-ranked.';
+      previewCurrent(usesReference?'the new remake':'the new take');
     } catch(e) { status(errorText(e)); }
   }
   $('retry').onclick = retry;

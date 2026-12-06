@@ -217,3 +217,61 @@ test('Chicago drill and bounce trap make different full songs with their own dru
   }
   assert.notDeepEqual(drill.tracks.find(t=>t.id==='hat').steps,bounce.tracks.find(t=>t.id==='hat').steps);
 });
+
+import {extractPatternFeatures} from '../genesis-engine.mjs';
+
+function audibleNotes(p,id,bar=0){
+  const row=p.tracks.find(t=>t.id===id);
+  return row.notes.slice(bar*16,(bar+1)*16).map((n,i)=>row.steps[bar*16+i]>0?n:null);
+}
+test('Random changes opening hits, motif pitches and scheduled notes even for fixed preferences', () => {
+  const opts={genre:'drill',bpm:142,preferences:{drill:{pocket:1,sparse:-1}}};
+  const takes=Array.from({length:12},(_,i)=>generateArrangement({...opts,seed:'random-'+i,variant:'pocket'}));
+  assert.ok(new Set(takes.map(p=>JSON.stringify(audibleNotes(p,p.profile.lead)))).size>=10);
+  assert.ok(new Set(takes.map(p=>p.tracks.find(t=>t.id==='hat').steps.slice(0,16).map(Boolean).join())).size>=3);
+  const old=generateArrangement({...opts,seed:'duplicate',variant:'pocket'});
+  const next=generateArrangement({...opts,seed:'duplicate',variant:'pocket',previous:old});
+  assert.notDeepEqual(old.tracks.find(t=>t.id==='hat').steps.slice(0,16).map(Boolean),next.tracks.find(t=>t.id==='hat').steps.slice(0,16).map(Boolean));
+  assert.notDeepEqual(audibleNotes(old,old.profile.lead),audibleNotes(next,next.profile.lead));
+  const frequencies=(pattern)=>{
+    const ctx=fakeContext();
+    const recorded=[], actual=ctx.createOscillator;
+    ctx.createOscillator=()=>{const osc=actual();osc.frequency.setValueAtTime=(hz)=>recorded.push(hz);return osc;};
+    schedulePattern(ctx,pattern,{at:0,startBar:0,endBar:1}).stop();
+    return recorded;
+  };
+  assert.notDeepEqual(frequencies(old),frequencies(next));
+});
+
+test('the same melodic phrase returns after a contrasting bridge, and scheduler plays chords', () => {
+  const p=generateArrangement({genre:'gospel',seed:'song-form'});
+  const hook=p.sections.find(x=>x.name==='Hook 1'), bridge=p.sections.find(x=>x.name==='Bridge'), returnHook=p.sections.find(x=>x.name==='Hook 2');
+  assert.deepEqual([hook.motif,bridge.motif,returnHook.motif],['A','B','A′']);
+  assert.deepEqual(audibleNotes(p,p.profile.lead,hook.startBar),audibleNotes(p,p.profile.lead,returnHook.startBar));
+  assert.notDeepEqual(audibleNotes(p,p.profile.lead,bridge.startBar),audibleNotes(p,p.profile.lead,hook.startBar));
+  const keys=p.tracks.find(x=>x.id==='keys'), chord=keys.chords[hook.startBar*16];
+  assert.ok(chord.length>=3);
+  const ctx=fakeContext(), recorded=[], actual=ctx.createOscillator;
+  ctx.createOscillator=()=>{const osc=actual();osc.frequency.setValueAtTime=(hz,at)=>recorded.push([hz,at]);return osc;};
+  schedulePattern(ctx,{...p,tracks:[keys]},{at:0,startBar:hook.startBar,endBar:hook.startBar+1}).stop();
+  const first=recorded.filter(([,t])=>t===0).map(([hz])=>hz);
+  assert.deepEqual(first,chord.map(n=>440*2**((n-69)/12)));
+});
+
+test('a blend retains different source fingerprints on the same bar and changes roles', () => {
+  const drums=generateArrangement({genre:'drill',seed:'dirty-drums'});
+  const strings=generateArrangement({genre:'country',seed:'clean-strings'});
+  const f=extractPatternFeatures(drums);
+  assert.ok(f.rhythms.kick.some(x=>x.probability>.5));
+  assert.ok(f.contours.keys.some(x=>x.points.every(pt=>Number.isFinite(pt.interval))));
+  const out=blendPatterns([drums,strings],{seed:'hybrid-voice'});
+  assert.ok(out.sourceFeatures.every(x=>x.drumHits>0 && x.melodyHits>0));
+  assert.ok(out.sourceRoles.some(x=>x.drum===0&&x.melody===1));
+  assert.ok(out.sourceRoles.some(x=>x.drum===1&&x.melody===0));
+  const kick=out.tracks.find(x=>x.id==='kick'), guitar=out.tracks.find(x=>x.id==='guitar');
+  assert.ok(Array.from({length:out.bars},(_,i)=>i).some(bar=>
+    kick.steps.slice(bar*16,(bar+1)*16).some((v,j)=>v>0&&kick.styles[bar*16+j]==='drill') &&
+    guitar.steps.slice(bar*16,(bar+1)*16).some((v,j)=>v>0&&guitar.styles[bar*16+j]==='country')));
+  const original=blendPatterns([drums],{seed:'hybrid-voice'});
+  assert.notDeepEqual(out.tracks.find(x=>x.id==='guitar').steps,original.tracks.find(x=>x.id==='guitar').steps);
+});
