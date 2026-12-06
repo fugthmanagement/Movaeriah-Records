@@ -1,15 +1,10 @@
-import { createLoop, genres, instruments, note, scheduleTrack, wave } from './audio.js';
-import {focusCatalog,playFocusPreset} from './focused-catalog.mjs';
-import {renderPattern,schedulePattern} from './genesis-engine.mjs';
+import { genres, instruments, note, scheduleTrack, wave } from './audio.js';
 import { bindResetForm, connectAccount } from './account.js';
 import { configureCloudStore, readWorkspace, writeWorkspace, encodeBlob, decodeBlob } from './storage.js';
 
 const $ = id => document.getElementById(id);
 const sections = [...document.querySelectorAll('section')];
 const defaults = () => ({ title:'Untitled session', profile:'', tracks:[], cues:[], favorites:[], catalog:[] });
-const focusGenre={drill:'Chicago Drill',trap:'Trap Rap',fusion:'Chicago × Trap'};
-const stock=focusCatalog.map(preset=>({id:'focus-stock:'+preset.id,name:preset.title,genre:focusGenre[preset.style],bpm:preset.bpm,kind:'Beat',preset}));
-const studioGenres=[...new Set([...Object.values(focusGenre),...genres])];
 const timeText = value => {
   const tenths = Math.floor(Math.max(0, value) * 10);
   return [Math.floor(tenths / 600), Math.floor(tenths / 10) % 60]
@@ -57,7 +52,7 @@ function save() {
 function requireIdle() {
   if (recording || keyTake || micPending) throw Error('Finish recording before changing the session.');
 }
-function sounds() { return [...stock, ...workspace.catalog]; }
+function sounds() { return workspace.catalog.filter(sound=>sound.blob); }
 function duration() {
   return workspace.tracks.reduce((end, track) => Math.max(end, track.offset + track.duration), 0);
 }
@@ -167,13 +162,8 @@ async function audioFor(blob, ctx) {
   return decoded.get(blob);
 }
 function soundBuffer(sound, ctx) {
-  if (sound.blob) return audioFor(sound.blob, ctx);
-  if(!buffers.has(sound.id)){
-    if(buffers.size>=2)buffers.delete(buffers.keys().next().value);
-    const task=sound.preset ? renderPattern(playFocusPreset(sound.preset)) : createLoop(sound);
-    buffers.set(sound.id,task.catch(error=>{buffers.delete(sound.id);throw error;}));
-  }
-  return buffers.get(sound.id);
+  if (!sound.blob) throw Error('Re-import this private sound before using it.');
+  return audioFor(sound.blob, ctx);
 }
 async function previewSound(sound) {
   if (!sound) throw Error('Choose a sound first.');
@@ -187,15 +177,6 @@ async function previewSound(sound) {
   const ctx = await context();
   requireIdle();
   if (playback) return;
-  if(sound.preset){
-    stopPreview();
-    const generated=schedulePattern(ctx,playFocusPreset(sound.preset));
-    const handle={soundId:sound.id,stop:()=>{clearTimeout(timer);generated.stop();}};
-    const timer=setTimeout(()=>{if(preview===handle){preview=null;document.querySelector('[data-action=preview]').textContent='▶ Preview';}},(generated.duration+.6)*1000);
-    preview=handle;
-    document.querySelector('[data-action=preview]').textContent='■ Stop preview';
-    return;
-  }
   const buffer = await soundBuffer(sound, ctx);
   requireIdle();
   if (playback) return;
@@ -224,7 +205,6 @@ async function addSound(sound) {
   requireIdle();
   if (!sound) throw Error('Choose a sound first.');
   const ctx = await context();
-  if(sound.preset)notice('Rendering '+sound.name+' for Studio…');
   const buffer = await soundBuffer(sound, ctx);
   requireIdle();
   addTrack(sound.name, sound.kind, sound.blob || wave(buffer), buffer.duration);
@@ -582,10 +562,6 @@ const actions = {
   loadBacking:() => addSound(sounds().find(sound => sound.id === $('backing').value)),
   mix:exportMix,
   package:exportSession,
-  generate:async () => {
-    const sound=stock.find(item=>item.id===$('generateGenre').value);
-    await addSound(sound);
-  },
   cue:() => {
     const time = Number($('cueTime').value);
     const text = $('cueText').value.trim();
@@ -710,9 +686,8 @@ $('createAccount').onclick = () => {
   });
 };
 window.addEventListener('hashchange', route);
-$('genre').append(option('All genres', ''), ...studioGenres.map(genre => option(genre)));
-$('catalogGenre').append(...studioGenres.map(genre=>option(genre)));
-$('generateGenre').append(...stock.map(sound=>option(sound.name,sound.id)));
+$('genre').append(option('All genres', ''), ...genres.map(genre => option(genre)));
+$('catalogGenre').append(...genres.map(genre=>option(genre)));
 $('instrument').append(...Object.keys(instruments).map(name => option(name)));
 
 function tick() {

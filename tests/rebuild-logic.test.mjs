@@ -1,0 +1,27 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {makeScore,readScore,remixSegments} from '../rebuild-logic.mjs';
+const notes=[{start:0.2,pitch:60,duration:.35,velocity:.6},{start:.21,pitch:64,duration:.34,velocity:.62},{start:1.21,pitch:67,duration:.2,velocity:.4},{start:2.13,pitch:64,duration:.15,velocity:.49},{start:3.11,pitch:60,duration:.7,velocity:.68}];
+const s={start:0,end:5,lanes:[{id:'melody',label:'Pitched layer',instrument:'piano',notes}]};
+test('note sheet roundtrip keeps selected timing and pitch but no audio',()=>{
+ const out=makeScore('demo',[{...s,source:'SECRET-ORIGINAL',kept:true}],90);
+ const rel=readScore(JSON.stringify(out));
+ assert.equal(rel.segments[0].lanes[0].notes.length,5);
+ assert.ok(rel.segments[0].kept);
+ assert.ok(!JSON.stringify(rel).includes('SECRET-ORIGINAL'));
+});
+test('variation groups chords, preserves source pitches, times inside each window and leaves the original untouched',()=>{
+ const prior=JSON.stringify(s), a=remixSegments([s],{seed:34,bpm:145,strength:'strong'}), b=remixSegments([s],{seed:51,bpm:145,previous:a.segments});
+ assert.equal(prior,JSON.stringify(s));
+ assert.ok(a.moved>0&&b.moved>0);
+ const out=a.segments[0].lanes[0].notes;
+ assert.deepEqual(out.map(n=>n.pitch),notes.map(n=>n.pitch));
+ assert.ok(out.every(n=>n.start+n.duration<=5.001));
+ assert.equal(out[0].start,out[1].start);
+ assert.notDeepEqual(a.segments,b.segments);
+});
+test('malformed note bounds, duplicate lanes and overlapping windows reject',()=>{
+ assert.throws(()=>makeScore('bad',[{...s,end:6}],100),/window/);
+ assert.throws(()=>makeScore('bad',[{...s,lanes:[...s.lanes,...s.lanes]}],100),/lane/);
+ assert.throws(()=>makeScore('bad',[s,s],100),/window/);
+});

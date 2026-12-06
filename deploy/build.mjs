@@ -1,5 +1,11 @@
-import { mkdir, copyFile } from 'node:fs/promises';
-const entry = ['index.html','marketplace.html','genesis.html','genesis-debug.html','studio.html','workspace.html'];
-const assets = ['genesis.css','workspace.css','studio.css','account.js','audio.js','config.js','genesis-engine.mjs','rhythm-blueprints.mjs','root-composer.mjs','composer-harmony.mjs','focused-catalog.mjs','arrangement-sheet.mjs','genesis-ui.mjs','score-import.mjs','stem-engine.mjs','stem-worker.mjs','stem-core.mjs','storage.js','studio.js','workspace.js','workspace-rollout.mjs'];
-await mkdir(new URL('../dist/',import.meta.url),{recursive:true});
-await Promise.all([...entry,...assets].map(file => copyFile(new URL('../'+file,import.meta.url),new URL('../dist/'+file,import.meta.url))));
+import { mkdir,copyFile,rm } from 'node:fs/promises';
+const entry=['index.html','marketplace.html','genesis.html','sample-credits.html','studio.html','workspace.html'];
+const assets=['rebuild.css','workspace.css','studio.css','account.js','audio.js','config.js','rebuild-ui.mjs','rebuild-logic.mjs',
+  'rebuild-transcription.mjs','sample-instruments.mjs','stem-engine.mjs','stem-worker.mjs','stem-core.mjs','storage.js','studio.js','workspace.js','workspace-rollout.mjs'];
+const dist=new URL('../dist/',import.meta.url);
+await rm(dist,{recursive:true,force:true});
+await mkdir(dist,{recursive:true});
+const bankFiles=['catalog.mjs','recorded-drums.mp3','recorded-keys-strings.mp3','recorded-lead.mp3'];
+const samples=new URL('samples/',dist);
+await mkdir(samples,{recursive:true});
+await Promise.all([...entry,...assets].map(file=>copyFile(new URL('../'+file,import.meta.url),new URL(file,dist))).concat(bankFiles.map(file=>copyFile(new URL('../samples/'+file,import.meta.url),new URL(file,samples)))));
