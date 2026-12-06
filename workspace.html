@@ -15,6 +15,13 @@
       <label>My focus for new accounts<select id="signupRole" name="role"></select></label>
       <div class="actions"><button type="submit" name="mode" value="signin">Sign in</button><button type="submit" name="mode" value="signup" class="secondary">Create account</button></div>
     </form>
+    <details><summary>Forgot password?</summary>
+      <form id="resetPasswordForm">
+        <label>Sign-in email<input name="email" type="email" autocomplete="email" required></label>
+        <button type="submit" class="secondary">Send reset link</button>
+      </form>
+      <p id="resetPasswordStatus" role="status" aria-live="polite"></p>
+    </details>
   </section>
   <div id="member" hidden>
 <a id="adminGenesis" href="./genesis-debug.html" target="_blank" rel="noopener" hidden>Genesis diagnostics ↗</a>
@@ -22,6 +29,15 @@
       <div class="heading"><div><h2>Your workspace</h2><p id="who"></p></div><button id="signout" class="secondary">Sign out</button></div>
       <label>View as<select id="role"></select></label>
       <p id="roleHelp"></p>
+      <details id="passwordSettings"><summary>Change password</summary>
+        <form id="changePasswordForm">
+          <label>Current password<input name="current" type="password" autocomplete="current-password" required></label>
+          <label>New password<input name="next" type="password" autocomplete="new-password" minlength="6" required></label>
+          <label>Confirm new password<input name="confirmation" type="password" autocomplete="new-password" minlength="6" required></label>
+          <button type="submit" class="secondary">Update password</button>
+        </form>
+        <p id="changePasswordStatus" role="status" aria-live="polite"></p>
+      </details>
     </section>
     <section id="upload" hidden>
       <h2>Submit a session</h2>

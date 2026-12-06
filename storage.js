@@ -95,7 +95,14 @@ export const encodeBlob = blob => new Promise((resolve, reject) => {
 
 export function decodeBlob(data) {
   if (typeof data !== 'string' || !/^data:[\w/+.-]*;base64,/.test(data)) throw Error('Invalid session audio.');
-  const [header, content] = data.split(',');
-  return new Blob([Uint8Array.from(atob(content), character => character.charCodeAt(0))],
-    { type: header.slice(5, -7) });
+  const comma=data.indexOf(',');
+  const type=data.slice(5,comma-7), content=data.slice(comma+1);
+  if (typeof Uint8Array.fromBase64==='function') return new Blob([Uint8Array.fromBase64(content)],{type});
+  const pieces=[];
+  for (let i=0;i<content.length;i+=131072) {
+    const part=atob(content.slice(i,i+131072)), bytes=new Uint8Array(part.length);
+    for (let j=0;j<part.length;j++) bytes[j]=part.charCodeAt(j);
+    pieces.push(bytes);
+  }
+  return new Blob(pieces,{type});
 }

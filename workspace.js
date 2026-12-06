@@ -1,4 +1,4 @@
-import {connectAccount} from './account.js';
+import {connectAccount,bindResetForm} from './account.js';
 import {productionQueueEnabled} from './workspace-rollout.mjs';
 const $ = id => document.getElementById(id);
 const roles = ['Artist','Producer','Songwriter','Composer','Management'];
@@ -149,6 +149,16 @@ async function draw() {
   await Promise.all(views);
 }
 async function changeAccount(account) {
+  const priorUid = user?.uid;
+  if (priorUid && account?.uid !== priorUid) {
+    $('changePasswordForm').reset();
+    $('changePasswordStatus').textContent = '';
+    $('passwordSettings').open = false;
+  }
+  if (account) {
+    $('resetPasswordForm').reset();
+    $('resetPasswordStatus').textContent = '';
+  }
   const rev = ++generation;
   drawing++;
   resetLists();
@@ -173,6 +183,7 @@ async function changeAccount(account) {
     ? 'Admin is your default. Previewing another view doesn’t change your permissions.'
     : 'Choose your work focus. It never grants admin or producer access.';
   $('member').hidden = false;
+  if (globalThis.location?.hash === '#passwordSettings') $('passwordSettings').open = true;
   if (focus || account.admin) status('Signed in. Production submissions aren’t public.');
   else status('Choose your focus to start.');
   await draw();
@@ -204,6 +215,33 @@ $('credentials').onsubmit = async event => {
     form.reset();
   } catch (e) { status(failure(e)); }
   finally { submit.disabled = false; }
+};
+bindResetForm($('resetPasswordForm'), () => client, message => { $('resetPasswordStatus').textContent = message; });
+$('changePasswordForm').onsubmit = async event => {
+  event.preventDefault();
+  const uid = user?.uid;
+  if (!uid || !client) return;
+  const form = event.currentTarget;
+  const submit = event.submitter ?? form.querySelector('button');
+  if (submit.disabled) return;
+  const fields = new FormData(form);
+  const report = message => {
+    if (user?.uid === uid || authSdk.getAuth().currentUser?.uid === uid) $('changePasswordStatus').textContent = message;
+  };
+  if (fields.get('next') !== fields.get('confirmation')) {
+    report('The new passwords don’t match.');
+    return;
+  }
+  submit.disabled = true;
+  try {
+    await client.changePassword(fields.get('current'), fields.get('next'));
+    report('Password updated.');
+  } catch (error) {
+    report(error.message || 'Password couldn’t be changed.');
+  } finally {
+    form.reset();
+    submit.disabled = false;
+  }
 };
 $('request').onsubmit = async event => {
   event.preventDefault();

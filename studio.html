@@ -29,7 +29,7 @@
 <div class="heading"><div><h1>The Booth</h1><p>Record a take over your backing track.</p></div><button data-action="transport" class="button">▶ Play session</button></div>
 <div class="booth-grid">
 <div class="panel capture"><div class="panel-top"><strong>Mic input</strong><span id="micState"><i class="dot"></i> Ready</span></div>
-<div class="record-area"><div class="ring" id="ring"><button id="record" aria-label="Record mic"><span aria-hidden="true">🎙</span><strong>RECORD MIC</strong></button></div><output id="clock">00:00.0</output><meter id="level" min="0" max="1" value="0" aria-label="Microphone level"></meter><small>Headphones keep playback out of your mic take.</small></div>
+<div class="record-area"><div class="ring" id="ring"><button id="record" aria-label="Record mic"><span aria-hidden="true">🎙</span><strong>RECORD MIC</strong></button></div><output id="clock">00:00.0</output><meter id="level" min="0" max="1" value="0" aria-label="Microphone level"></meter><small>Wear headphones to keep the backing track out of your mic take.</small></div>
 </div>
 <div class="panel backing"><div class="panel-top"><strong>Backing track</strong><span>♫</span></div>
 <div class="cover" aria-hidden="true"><div class="disc"></div></div>
@@ -37,6 +37,15 @@
 <div class="row"><button data-action="preview" class="button">▶ Preview</button><button data-action="loadBacking" class="button primary">Add to studio</button></div></div>
 </div>
 <div class="panel takes"><div class="panel-top"><strong>Vocal takes</strong><a href="#studio">Open timeline →</a></div><div id="takes"></div></div>
+<details class="panel padded"><summary>Microphone and playback devices</summary>
+<p>The backing track plays to your selected output; only the mic is recorded. Live mic monitoring is off to avoid feedback.</p>
+<div class="filters">
+<label>Recording microphone<select id="micInput"><option value="">System microphone</option></select></label>
+<label id="outputChoices" hidden>Playback output<select id="audioOutput"><option value="">System audio output</option></select></label>
+<button hidden class="button" id="chooseOutput" type="button">Choose headphones or speaker</button>
+</div>
+<p id="deviceStatus" role="status" aria-live="polite">Uses system audio. Connect your headphones before recording.</p>
+</details>
 </section>
 <section id="library" hidden>
 <div class="heading"><div><h1>Sound Library</h1><p>Preview and save original beats, melodies, and vocal-style sounds.</p></div></div>
@@ -70,7 +79,7 @@
 <div class="heading"><div><h1>Settings</h1><p>Manage your profile and session.</p></div></div>
 <div class="panel padded">
 <div class="filters"><label>Display name<input id="profile" maxlength="60"></label><label>Session title<input id="title" maxlength="100"></label><button class="button primary" data-action="saveProfile">Save</button></div>
-<p id="account"></p><button id="signOut" class="button" hidden>Sign out</button>
+<p id="account"></p><div class="filters"><button id="signOut" class="button" hidden>Sign out</button><a href="./workspace.html#passwordSettings" class="button">Account &amp; password</a></div>
 </div>
 </section>
 <section id="admin" hidden>
@@ -87,6 +96,13 @@
 <button class="button primary">Sign in</button>
 <button type="button" class="button" id="createAccount">Create artist account</button>
 </form>
+<details class="panel padded"><summary>Forgot password?</summary>
+<form id="resetPasswordForm" class="login-form">
+<label>Sign-in email<input name="email" type="email" autocomplete="email" required></label>
+<button type="submit" class="button">Send reset link</button>
+</form>
+<p id="resetPasswordStatus" role="status" aria-live="polite"></p>
+</details>
 </section>
 <div id="activeCue" hidden></div>
 <div id="notice" role="status" aria-live="polite" hidden></div>

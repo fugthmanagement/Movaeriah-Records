@@ -78,3 +78,125 @@ test('offline render schedules actual synthesis in suitable contexts', async () 
     assert.ok(result.hits.length>15);
   } finally {globalThis.OfflineAudioContext=previous;}
 });
+
+import { generateArrangement, blendPatterns, retryPattern, patternDuration, resynthesizePercussion } from '../genesis-engine.mjs';
+const structure = p => p.tracks.map(t=>t.steps.map(Boolean));
+test('arrangements span two to three minutes, keep separate rows, and vary density by section', () => {
+  for(const tempo of [55, 120, 200]) for(const targetSeconds of [120,150,180]) {
+    const p=generateArrangement({genre:'gospel',bpm:tempo,targetSeconds,seed:'form'});
+    assert.ok(p.duration>=120 && p.duration<=180);
+    assert.equal(p.duration,patternDuration(p));
+    assert.equal(p.sections.reduce((acc,s)=>acc+s.bars,0),p.bars);
+    assert.deepEqual(p.sections.map(s=>s.name),['Intro','Verse 1','Hook 1','Verse 2','Bridge','Hook 2','Outro']);
+    assert.deepEqual(p.tracks.map(x=>x.steps.length),Array(9).fill(p.bars*16));
+    const kick=p.tracks.find(t=>t.id==='kick').steps;
+    assert.equal(kick.slice(0,16).some(Boolean),false);
+    const hook=p.sections.find(s=>s.name==='Hook 1').startBar*16;
+    assert.equal(kick.slice(hook,hook+16).some(Boolean),true);
+  }
+});
+test('retry learns an alternate groove and guarantees a new rhythmic output', () => {
+  const p=generateArrangement({seed:'same',bpm:102,variant:'pocket'});
+  const preferences=updatePreference({},p,-1);
+  const q=retryPattern(p,{seed:'same',preferences});
+  assert.notEqual(p.variant,q.variant);
+  assert.notDeepEqual(structure(p),structure(q));
+  assert.equal(p.bpm,q.bpm);
+  assert.equal(p.duration,q.duration);
+  assert.equal(q.retryCount,1);
+});
+test('blend tracks contributions from every selected source and new attempts honor negative feedback', () => {
+  const patterns=genres.map(({id})=>generatePattern({genre:id,seed:id,variant:'pocket'}));
+  const p=blendPatterns(patterns,{seed:'same'});
+  assert.equal(p.sourceCount,4);
+  assert.deepEqual([...new Set(p.sections.flatMap(s=>s.sources))].sort(),[0,1,2,3]);
+  assert.equal(p.minorByBar.length,p.bars);
+  assert.ok(p.tracks.find(t=>t.id==='guitar').steps.some(Boolean));
+  const preferences=updatePreference({},p,-1);
+  assert.ok(preferences.blend[p.blendVariant]<0);
+  const q=retryPattern(p,{seed:'same',preferences,patterns});
+  assert.equal(q.sourceCount,4);
+  assert.notEqual(p.blendVariant,q.blendVariant);
+  assert.notDeepEqual(structure(p),structure(q));
+});
+test('percussion fingerprint re-synthesizes onset hints without exposing the reference samples', () => {
+  const sampleRate=8000,data=new Float32Array(sampleRate);
+  for(let i=800;i<1280;i++) data[i]=.75*Math.sin(2*Math.PI*70*(i-800)/sampleRate);
+  for(let i=4000;i<4380;i++) data[i]=.4*(i%2 ? 1 : -1);
+  const a=analyzeAudio({sampleRate,numberOfChannels:1,getChannelData:()=>data});
+  assert.ok(a.percussion.some(p=>p.kind==='kick'));
+  assert.ok(a.percussion.some(p=>p.kind==='hat' || p.kind==='openhat'));
+  const p=resynthesizePercussion(a,{bpm:120,bars:1});
+  assert.ok(p.tracks.find(t=>t.id==='kick').steps.some(Boolean));
+  assert.equal(p.tracks.some(t=>t.id==='keys'),false);
+  assert.equal(Object.hasOwn(a,'audio'),false);
+});
+test('long playback does not schedule all Web Audio nodes up front and can start at a specific bar', () => {
+  const p=generateArrangement({seed:'chunked'});
+  const ctx=fakeContext();
+  const concise=schedulePattern(ctx,p,{at:0,startBar:10,endBar:12});
+  assert.equal(concise.duration,2*240/p.bpm);
+  assert.ok(ctx.scheduled.every(at=>at<concise.duration+.1));
+  concise.stop();
+  const longCtx=fakeContext();
+  const long=schedulePattern(longCtx,p,{at:0});
+  assert.equal(long.duration,patternDuration(p));
+  assert.ok(longCtx.scheduled.length<150 && longCtx.scheduled.every(at=>at<=1.025));
+  long.stop();
+});
+test('long mono export uses multiple bounded offline chunks', async () => {
+  const previousOffline=globalThis.OfflineAudioContext, previousBuffer=globalThis.AudioBuffer;
+  const lengths=[];
+  const makeBuffer=(channels,length)=>{
+    const data=Array.from({length:channels},()=>new Float32Array(length));
+    return {numberOfChannels:channels,length,getChannelData:i=>data[i]};
+  };
+  globalThis.AudioBuffer=function({numberOfChannels,length}){return makeBuffer(numberOfChannels,length);};
+  globalThis.OfflineAudioContext=class {
+    constructor(channels,length,sampleRate){Object.assign(this,fakeContext(),{channels,length,sampleRate});lengths.push(length);}
+    startRendering(){const b=makeBuffer(this.channels,this.length);b.getChannelData(0).fill(.01);return b;}
+  };
+  try {
+    const p=generateArrangement({targetSeconds:120,bpm:160});
+    const rendered=await renderPattern(p,{sampleRate:8000,channels:1});
+    assert.equal(rendered.numberOfChannels,1);
+    assert.equal(rendered.length,Math.ceil((p.duration+.5)*8000));
+    assert.ok(lengths.length>=8);
+    assert.ok(Math.max(...lengths)<104000);
+    assert.ok(rendered.getChannelData(0)[100000]>.009);
+  } finally {globalThis.OfflineAudioContext=previousOffline;globalThis.AudioBuffer=previousBuffer;}
+});
+test('pitch hints describe a steady note and stay quiet for silence', () => {
+  const sampleRate=16000,data=new Float32Array(sampleRate);
+  for(let i=0;i<data.length;i++) data[i]=.6*Math.sin(2*Math.PI*220*i/sampleRate);
+  const signal=x=>({sampleRate,numberOfChannels:1,getChannelData:()=>x});
+  const hints=analyzeAudio(signal(data)).pitchHints;
+  assert.ok(hints.length>2);
+  assert.ok(hints.every(x=>x.midi===57&&Math.abs(x.frequency-220)<2&&x.confidence>.8));
+  assert.deepEqual(analyzeAudio(signal(new Float32Array(sampleRate))).pitchHints,[]);
+});
+test('one source makes a long variation and selections larger than the bar count all contribute', () => {
+  const p=generatePattern({genre:'gospel',bpm:80});
+  const solo=blendPatterns([p],{targetSeconds:120,blendVariant:'fills'});
+  assert.equal(solo.sourceCount,1);
+  assert.ok(solo.duration>=120 && solo.sections.length>1);
+  const patterns=Array.from({length:85},(_,i)=>generatePattern({genre:i%2?'gospel':'country',seed:i,bpm:80,bars:1}));
+  const many=blendPatterns(patterns,{targetSeconds:120});
+  assert.ok(many.bars<patterns.length);
+  assert.equal(many.sourceCount,patterns.length);
+  assert.equal(new Set(many.sections.flatMap(x=>x.sources)).size,patterns.length);
+  const silenced=structuredClone(patterns);
+  silenced[0].tracks.find(t=>t.id==='kick').steps.fill(0);
+  const alternate=blendPatterns(silenced,{targetSeconds:120});
+  assert.notDeepEqual(many.tracks.find(t=>t.id==='kick').steps,alternate.tracks.find(t=>t.id==='kick').steps);
+});
+test('reference remake uses a strong nearby low-note hint on a synthesized bass hit', () => {
+  const options={genre:'hiphop',bpm:140,seed:'coarse-bass',targetSeconds:120,variant:'pocket'};
+  const original=generateArrangement(options);
+  const bass=original.tracks.find(t=>t.id==='bass');
+  const step=bass.steps.findIndex(value=>value>.1);
+  const pitch=((bass.notes[step]+2)%12+12)%12;
+  const guided=generateArrangement({...options,referencePercussion:true,analysis:{pitchHints:[{at:step*15/140,midi:36+pitch,confidence:.94}]}});
+  assert.equal(guided.tracks.find(t=>t.id==='bass').notes[step]%12,pitch);
+  assert.equal(guided.bars,original.bars);
+});

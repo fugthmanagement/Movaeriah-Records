@@ -31,7 +31,7 @@ async function page() {
     __mockAuth:{getAuth:()=>({currentUser:{getIdTokenResult:async()=>({claims})}})},
     __connect:async (onChange,_,services)=>{changeAccount=onChange; services({firestoreSdk});return {};}
   });
-  const script = source.replace(/import \{connectAccount\}[^\n]+/,'const connectAccount = __connect;')
+  const script = source.replace(/import \{connectAccount,bindResetForm\}[^\n]+/,'const connectAccount = __connect; const bindResetForm = ()=>{};')
     .replace(/import \{productionQueueEnabled\}[^\n]+/,'const productionQueueEnabled = true;')
     .replace(/await import\('https:[^']+'\)/,'__mockAuth');
   await vm.runInContext('(async()=>{'+script+'})()',context);
