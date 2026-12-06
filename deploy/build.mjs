@@ -1,0 +1,5 @@
+import { mkdir, copyFile } from 'node:fs/promises';
+const entry = ['index.html','marketplace.html','genesis.html','genesis-debug.html','studio.html','workspace.html'];
+const assets = ['genesis.css','workspace.css','studio.css','account.js','audio.js','config.js','genesis-engine.mjs','genesis-ui.mjs','score-import.mjs','storage.js','studio.js','workspace.js','workspace-rollout.mjs'];
+await mkdir(new URL('../dist/',import.meta.url),{recursive:true});
+await Promise.all([...entry,...assets].map(file => copyFile(new URL('../'+file,import.meta.url),new URL('../dist/'+file,import.meta.url))));
