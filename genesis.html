@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#100e15"><title>Genesis | Movaeriah Records</title><link rel="stylesheet" href="./rebuild.css"><script type="module" src="./rebuild-ui.mjs"></script></head>
+<body><header><a class="brand" href="./genesis.html">MOVAERIAH <span>RECORDS</span></a><h1>Genesis</h1><nav aria-label="Genesis tools"><a href="#rebuild" id="tab-rebuild">Rebuild</a><a href="#new-beat" id="tab-new-beat">New Beat</a></nav></header>
+<main>
+<section id="rebuild" class="pane">
+<div class="lead"><div><p class="eyebrow">01 / REFERENCE</p><h2>Rebuild an audio file</h2><p>Separate the audio first, then estimate timing and notes from the instrument stems. Vocals start hidden and muted. A mixed MP3 won’t reveal every original instrument or note.</p></div></div>
+<div class="row"><label class="button">Choose audio<input id="source" type="file" accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg,.flac" class="sr"></label><label class="button">Import note sheet<input id="import-score" type="file"  class="sr"></label></div>
+<div class="row" id="import-pack" hidden><label>Sheet from this pack<select id="import-pack-score"></select></label></div>
+<div id="source-controls" hidden class="card stack"><p id="source-label" class="muted"></p><audio id="original" controls preload="metadata" aria-label="Original audio"></audio><div id="window-pick" class="row"><label>Analyze<select id="analysis-span"><option value="15" selected>Quick: 15 sec</option><option value="30">Preview: 30 sec</option><option value="60">Full: 60 sec</option></select></label><label>Start window<select id="window"></select></label><button class="primary" id="analyze">Separate &amp; rebuild this window</button><button id="cancel" disabled>Cancel</button></div><p class="muted">Audio stays on this device. Separation may need a roughly 166 MB model download. Start with Quick (15 seconds), then switch to 30 or 60 seconds when you need more.</p></div>
+<p id="status" class="status" role="status">Choose an audio file to start.</p><progress id="progress" aria-label="Processing progress" max="1" hidden></progress>
+<div id="rebuild-results" hidden class="stack">
+<div class="card stack"><div class="title"><h3>5-second comparison</h3><span id="clip-label" class="muted"></span></div>
+<div id="windows" class="chips" aria-label="5-second windows"></div><div class="row"><button id="play-original">▶ Original 5s</button><button id="play-rebuilt" class="primary">▶ Rebuilt 5s</button><button id="play-all">▶ Full rebuild</button><button id="stop">Stop</button><button id="keep">Keep this 5s</button></div>
+<div class="row"><label>Redo this window<select id="retry-mode"><option value="balanced">Balanced</option><option value="strict">Fewer false notes</option><option value="sensitive">Catch more detail</option></select></label><button id="retry">Not close · Redo this 5s</button></div>
+<p id="clip-status" class="status" role="status"></p><progress id="play-position" max="1" value="0" aria-label="Playback progress"></progress></div>
+<div class="card stack"><div class="title"><h3>Note sheet</h3><button id="export">Download note sheet</button></div>
+<p class="muted">These are estimated notes by stem. Edit them or choose recorded substitutes. Showing vocals displays the voice spans and plays the actual local vocal stem, not a piano substitute.</p>
+<div id="lanes" class="palette"></div><div id="roll" class="roll"></div><details id="note-details"><summary>Edit the notes in this window</summary><div id="note-edit" class="note-edit"></div></details></div>
+</div>
+</section>
+<section id="new-beat" class="pane" hidden>
+<p class="eyebrow">02 / VARIATION</p><h2>New Beat from this</h2><p class="muted">Choose the portions you want to keep. Genesis reshuffles some timing while keeping source pitches, accents, and rests. It uses the same recorded instruments as Rebuild.</p>
+<div id="new-options" hidden class="stack"><div class="card stack"><h3>Use these 5-second windows</h3><div id="new-windows" class="palette"></div><div class="row"><button id="make-new" class="primary">Create new beat</button><label>Change amount<select id="variation"><option value="light">Light</option><option value="medium" selected>Medium</option><option value="strong">Stronger</option></select></label></div></div>
+<div class="card stack" id="new-result" hidden><h3>Your variation</h3><p id="variation-info" class="status" role="status"></p><div class="row"><button id="play-new">▶ Play new beat</button><button id="stop-new">Stop</button><button id="export-new">Download note sheet</button><button id="export-new-wav">Download WAV</button></div><div id="new-roll" class="roll"></div></div></div>
+<p id="new-status" class="status" role="status">Rebuild or import a note sheet in the first tab before making a variation.</p>
+</section>
+</main><footer><span>Recorded sample playback. Source notes are estimates.</span><a href="./sample-credits.html">Sample credits</a></footer></body></html>

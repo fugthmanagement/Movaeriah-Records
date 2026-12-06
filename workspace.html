@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Production Workspace · Movaeriah Records</title><link rel="stylesheet" href="./workspace.css"><script type="module" src="./workspace.js"></script></head>
+<body>
+<header><a href="./index.html">MOVAERIAH <span>RECORDS</span></a><nav><a href="./index.html">Public beats</a><a href="./studio.html" target="_blank" rel="noopener">Studio ↗</a></nav></header>
+<main>
+  <p class="eyebrow">MOVAERIAH RECORDS · PRIVATE WORKSPACE</p>
+  <h1>Production desk</h1>
+  <p id="status" role="status" aria-live="polite">Connecting to Firebase…</p>
+  <section id="login" hidden>
+    <h2>Sign in to collaborate</h2>
+    <form id="credentials">
+      <label>Email<input name="email" type="email" autocomplete="username" required></label>
+      <label>Password<input name="password" type="password" autocomplete="current-password" required minlength="6"></label>
+      <label>My focus for new accounts<select id="signupRole" name="role"></select></label>
+      <div class="actions"><button type="submit" name="mode" value="signin">Sign in</button><button type="submit" name="mode" value="signup" class="secondary">Create account</button></div>
+    </form>
+    <details><summary>Forgot password?</summary>
+      <form id="resetPasswordForm">
+        <label>Sign-in email<input name="email" type="email" autocomplete="email" required></label>
+        <button type="submit" class="secondary">Send reset link</button>
+      </form>
+      <p id="resetPasswordStatus" role="status" aria-live="polite"></p>
+    </details>
+  </section>
+  <div id="member" hidden>
+<a id="adminGenesis" href="./genesis.html#rebuild" target="_blank" rel="noopener" hidden>Open Genesis ↗</a>
+    <section>
+      <div class="heading"><div><h2>Your workspace</h2><p id="who"></p></div><button id="signout" class="secondary">Sign out</button></div>
+      <label><span id="roleLabel">Work focus</span><select id="role"></select></label>
+      <p id="roleHelp"></p>
+      <div class="access-panel">
+        <p id="accessSummary"></p>
+        <button type="button" id="refreshAccess" class="secondary">Refresh account access</button>
+        <p id="accessRefreshStatus" role="status" aria-live="polite"></p>
+      </div>
+      <details id="passwordSettings"><summary>Change password</summary>
+        <form id="changePasswordForm">
+          <label>Current password<input name="current" type="password" autocomplete="current-password" required></label>
+          <label>New password<input name="next" type="password" autocomplete="new-password" minlength="6" required></label>
+          <label>Confirm new password<input name="confirmation" type="password" autocomplete="new-password" minlength="6" required></label>
+          <button type="submit" class="secondary">Update password</button>
+        </form>
+        <p id="changePasswordStatus" role="status" aria-live="polite"></p>
+      </details>
+    </section>
+    <section id="queueUnavailable" hidden>
+      <h2>Private submissions paused</h2>
+      <p>The production desk is not accepting audio uploads right now. Your account is working; changing your work focus won’t enable uploads. Record in Studio or make a beat in Instrument Genesis and download it to your device.</p>
+      <div class="actions"><a href="./studio.html">Open Studio</a><a href="./genesis.html">Open Instrument Genesis</a></div>
+    </section>
+    <section id="upload" hidden>
+      <h2>Submit a session</h2>
+      <p>Approved producers see your title and notes after you submit. Your audio is available only to label admins and the producer who claims it. Nothing here publishes music.</p>
+      <form id="request">
+        <label>Project title<input name="title" maxlength="120" required></label>
+        <label>What should a producer do?<textarea name="notes" maxlength="2000" rows="4"></textarea></label>
+        <label>Audio file (under 50 MB)<input type="file" name="audio" accept="audio/*" required></label>
+        <label class="check"><input type="checkbox" required> Share the project details with approved producers, and the audio with label staff and the producer who claims it.</label>
+        <button type="submit">Submit to producer queue</button>
+      </form>
+    </section>
+    <section id="mine" hidden><h2>My submissions</h2><div id="ownList"></div></section>
+    <section id="producer" hidden><h2>Producer queue</h2><p id="producerHelp"></p><div id="openList"></div><div id="workList"></div></section>
+    <section id="adminDesk" hidden><h2>Label activity</h2><p>For your label’s production submissions only. Artist studio files remain private.</p><div id="adminList"></div></section>
+  </div>
+</main>
+</body>
+</html>

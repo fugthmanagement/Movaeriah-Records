@@ -1,12 +1,12 @@
 # Movaeriah Records
 
-Browser-based recording booth and digital label workspace. Serve the repository root over HTTPS, or run `python3 -m http.server 8080` and open http://localhost:8080. Local mode opens directly into the studio and exposes its device-local catalog controls.
+Browser-based recording booth and digital label workspace. Serve the repository root over HTTPS, or run `python3 -m http.server 8080` and open http://localhost:8080. The public homepage opens Genesis. On localhost, open studio.html for the original local studio and device-local catalog controls.
 
 - **Booth** — Add a library sound to the timeline, put on headphones, then record. The timeline plays through the speakers or headphones while the microphone writes only the new vocal layer. The ring follows the backing duration, or a one-minute clock for a standalone take. Standalone recording stops at one minute. Longer sessions can record through their backing duration.
 - **Studio** — Import browser-supported audio formats, set layer offsets, change gain, mute, and export a stereo WAV. Seek before recording to place an overdub further into the timeline. Timing uses the same Web Audio clock for playback and overdub placement. Input and output latency vary by hardware, so adjust the layer offset when needed.
 - **Instruments** — Play 15 synthesized instrument presets with touch, mouse, or the on-screen letter mappings. Capture keys over the arrangement and render them to their own editable layer.
-- **Sound Library** — Includes original synthesized beats, melodies, and vocal-style pads. Filter by genre, search, preview, and favorite. Admin can upload additional audio into the device-local catalog.
-- **Generator** — Create tempo- and genre-based loops, add timestamped text cues, and export a .movaeriah session file with its audio layers and cues. Send that file to a collaborator who can open it from Generator. Cues display on the playhead during playback. The browser stores one active timeline per account on each device.
+- **Sound Library** — Lists private audio already in the current Studio catalog; the old included beat presets are not listed.
+- **Generator** — Add timestamped text cues and export a .movaeriah session file with its audio layers and cues. Send that file to a collaborator who can open it from Generator. Cues display on the playhead during playback. The browser stores one active timeline per account on each device.
 - **Settings** — Save a display name and session title.
 
 ## Firebase and Google Drive
@@ -18,3 +18,25 @@ Each artist's session metadata and private audio layers are stored under that us
 Deploy `firestore.rules` and `storage.rules` before publishing. They restrict every session document and audio object to its signed-in owner. Use the Firebase Admin SDK from a trusted server environment to assign the `admin: true` claim, then have that user sign out and back in.
 
 The [Movaeriah Records Drive folder](https://drive.google.com/drive/folders/1YXnH5iq7Rn2L3gZQrYQaWdgPwOu5OJGk) is ready for later archive integration. Google Drive credentials remain server-side and are not included in this browser app.
+## Genesis: Rebuild and New Beat
+
+- **Rebuild** accepts audio your browser can decode, including common MP3/WAV/M4A files. On-device HT-Demucs splits drums, bass, vocals, and other instruments. The note estimator analyzes drum events, bass, and up to three prominent pitched voices from Other. It cannot reliably identify every instrument, recover original synth settings, or transcribe every overlapping part. Genesis replays estimated notes using its actual recorded sample bank, not an oscillator fallback. See [sample credits](samples/RECORDING-CREDITS.md) and [transcription notes](rebuild-transcription.md).
+- Compare the original and rebuilt audio in five-second windows. Keep a good window or re-estimate one window using sensitivity settings without changing its neighbors. Edit note start, pitch, and duration or remove a note. For longer originals, analyze one up-to-60-second portion at a time; choose a short file first on a phone. First separation may require about 166 MB of model assets. Audio stays on the browser device.
+- **New Beat** takes selected sections and moves some notes or chord events in time without inventing an unrelated chord sequence. Export an editable note sheet or WAV. Exported sheets do not include source audio; original playback and model redo require a fresh audio analysis after reopening.
+- The old public preset catalog is no longer in the build. This release is not a migration or deletion of prior Studio sessions, Firebase data, saved audio, or browser history.
+
+Run `node --test tests/*.test.mjs` and `node deploy/build.mjs`. Serve the `dist` build via HTTPS or localhost. The separate Creator Desk retains its [Firebase rules and rollout steps](WORKSPACE.md).
+
+### Recovery and file compatibility
+
+Genesis can keep your active rebuild in the current browser profile. It stores the source file, the selected analysis range, completed notes and supported checkpoints locally. Reopening can restore completed work or let you resume an interrupted pass. A browser running in the background can be paused by the phone, and closing the tab stops on-device compute. This static Vercel app does not upload or finish separation server-side. Saved data is subject to browser storage limits and can be cleared from Genesis.
+
+You can open versioned Genesis note sheets, legacy rhythm sheets and packs, legacy playable arrangements, Standard MIDI, or plain MusicXML. The picker inspects content instead of trusting the suffix, so JSON saved as .txt can still open. Old drum packs are drums only; a metadata-only arrangement map has no playable notes. Note sheets don't contain the original audio.
+
+The public, pinned HT-Demucs weights (about 166 MB) can be cached locally after a verified download. A warm cache can skip the repeat transfer; inference still runs for new audio. Genesis uses cross-origin isolation to permit WebAssembly threads on compatible browsers. It does not change authentication or access rules for the Studio or Production Desk.
+
+### Timing and vocal isolation
+
+Genesis estimates a tempo and beat offset from isolated drum hits when enough rhythmic evidence exists. The beat guide and optional BPM override do not snap or shift detected notes. Short, sparse, or irregular sections can show no estimate; a halftime/double-time reading may be ambiguous.
+
+The vocal stem is analyzed in a separate, hidden-by-default lane. Strongly correlated voice bleed is reduced before estimating notes from the accompaniment. Showing the vocals plays the original isolated local stem alongside the rebuild if the stem is cached. Exported note sheets retain activity markers and the visibility flag, not any audio; New Beat stays instrumental. The Instrumental stem preview sums separated drums, bass, and other audio without the vocal stem. Some bleed can remain. No Firebase configuration or model has changed.

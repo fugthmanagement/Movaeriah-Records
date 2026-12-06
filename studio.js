@@ -1,17 +1,10 @@
-import { createLoop, genres, instruments, note, scheduleTrack, wave } from './audio.js';
-import { connectAccount } from './account.js';
+import { genres, instruments, note, scheduleTrack, wave } from './audio.js';
+import { bindResetForm, connectAccount } from './account.js';
 import { configureCloudStore, readWorkspace, writeWorkspace, encodeBlob, decodeBlob } from './storage.js';
 
 const $ = id => document.getElementById(id);
 const sections = [...document.querySelectorAll('section')];
 const defaults = () => ({ title:'Untitled session', profile:'', tracks:[], cues:[], favorites:[], catalog:[] });
-const stock = [
-  ['Midnight Avenue','Hip-hop',88,'Beat'], ['Velvet Room','R&B',92,'Beat'],
-  ['Palm Circuit','Afrobeats',108,'Beat'], ['Port-au-Prince Glow','Kompa',102,'Beat'],
-  ['After Hours','House',124,'Beat'], ['Rain on Tape','Lo-fi',76,'Beat'],
-  ['Glass Keys','R&B',92,'Melody'], ['Coastline Plucks','Kompa',102,'Melody'],
-  ['Air Choir','R&B',92,'Vocal-style'], ['Distant Harmony','Lo-fi',76,'Vocal-style']
-].map(([name, genre, bpm, kind], seed) => ({ id:'stock-' + seed, name, genre, bpm, kind, seed, bars:4 }));
 const timeText = value => {
   const tenths = Math.floor(Math.max(0, value) * 10);
   return [Math.floor(tenths / 600), Math.floor(tenths / 10) % 60]
@@ -38,6 +31,9 @@ let account, accountClient, audio, preview, playback, recording, keyTake, notice
 let position = 0;
 let sessionVersion = 0;
 let micPending = false;
+let outputId = '';
+let outputChanging = false;
+const mediaDevices = navigator.mediaDevices;
 const buffers = new Map();
 const decoded = new WeakMap();
 
@@ -56,7 +52,7 @@ function save() {
 function requireIdle() {
   if (recording || keyTake || micPending) throw Error('Finish recording before changing the session.');
 }
-function sounds() { return [...stock, ...workspace.catalog]; }
+function sounds() { return workspace.catalog.filter(sound=>sound.blob); }
 function duration() {
   return workspace.tracks.reduce((end, track) => Math.max(end, track.offset + track.duration), 0);
 }
@@ -111,6 +107,51 @@ async function context() {
   await audio.resume();
   return audio;
 }
+function canRoutePlayback() {
+  return typeof window.AudioContext?.prototype?.setSinkId === 'function';
+}
+function devicesStatus(message) {
+  $('deviceStatus').textContent = message;
+}
+async function refreshDevices() {
+  const routePlayback = canRoutePlayback();
+  $('outputChoices').hidden = !routePlayback;
+  $('chooseOutput').hidden = !routePlayback || typeof mediaDevices?.selectAudioOutput !== 'function';
+  if (!mediaDevices?.enumerateDevices) return;
+  let devices;
+  try { devices = await mediaDevices.enumerateDevices(); }
+  catch { return; }
+  for (const [id,kind,preferred,defaultName] of [
+    ['micInput','audioinput',$('micInput').value,'System microphone'],
+    ['audioOutput','audiooutput',outputId,'System audio output']
+  ]) {
+    const select = $(id);
+    if (!preferred && document.activeElement === select) continue;
+    const physical = devices.filter(device => device.kind === kind && device.deviceId && !['default','communications'].includes(device.deviceId));
+    const entries = physical.map((device,index)=>option(device.label || (kind === 'audioinput' ? 'Microphone ' : 'Output ') + (index+1),device.deviceId));
+    if (preferred && !entries.some(entry=>entry.value===preferred)) {
+      entries.push(option(kind === 'audioinput' ? 'Previously selected microphone' : 'Selected output',preferred));
+    }
+    select.replaceChildren(option(defaultName,''),...entries);
+    select.value = preferred;
+  }
+}
+async function changeOutput(sinkId) {
+  requireIdle();
+  if (!canRoutePlayback()) throw Error('Choose your headphones or speaker in your device’s audio settings.');
+  if (outputChanging) throw Error('Audio output is already switching.');
+  outputChanging = true;
+  try {
+    const ctx = await context();
+    requireIdle();
+    await ctx.setSinkId(sinkId);
+    outputId = sinkId;
+    await refreshDevices();
+    devicesStatus(sinkId ? 'Playback output changed. The recorder still captures only your microphone.' : 'Using the system audio output.');
+  } finally {
+    outputChanging = false;
+  }
+}
 function stopPreview() {
   if (preview) preview.stop();
   preview = null;
@@ -121,12 +162,8 @@ async function audioFor(blob, ctx) {
   return decoded.get(blob);
 }
 function soundBuffer(sound, ctx) {
-  if (sound.blob) return audioFor(sound.blob, ctx);
-  if (!buffers.has(sound.id)) buffers.set(sound.id, createLoop(sound).catch(error => {
-    buffers.delete(sound.id);
-    throw error;
-  }));
-  return buffers.get(sound.id);
+  if (!sound.blob) throw Error('Re-import this private sound before using it.');
+  return audioFor(sound.blob, ctx);
 }
 async function previewSound(sound) {
   if (!sound) throw Error('Choose a sound first.');
@@ -138,6 +175,8 @@ async function previewSound(sound) {
   }
   stopPlayback();
   const ctx = await context();
+  requireIdle();
+  if (playback) return;
   const buffer = await soundBuffer(sound, ctx);
   requireIdle();
   if (playback) return;
@@ -217,6 +256,7 @@ async function toggleRecord() {
     return;
   }
   requireIdle();
+  if (outputChanging) throw Error('Wait for the playback output to switch, then record.');
   if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder)
     throw Error('Microphone recording requires HTTPS or localhost and a compatible browser.');
   stopPreview();
@@ -227,7 +267,19 @@ async function toggleRecord() {
   let stream;
   try {
     const ctx = await context();
-    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation:true, noiseSuppression:false, autoGainControl:false } });
+    const selected = $('micInput').value;
+    const capture = { echoCancellation:true, noiseSuppression:false, autoGainControl:false };
+    if (selected) capture.deviceId = {exact:selected};
+    try {
+      stream = await mediaDevices.getUserMedia({ audio:capture });
+    } catch (error) {
+      if (['NotFoundError','OverconstrainedError'].includes(error.name)) {
+        throw Error('That microphone is unavailable. Reconnect it or choose System microphone, then try again.');
+      }
+      if (error.name === 'NotAllowedError') throw Error('Microphone permission was denied. Allow it in your browser and try again.');
+      throw error;
+    }
+    void refreshDevices();
     if (version !== sessionVersion || !account) return;
     const tracks = await prepareTracks(ctx);
     if (version !== sessionVersion || !account) return;
@@ -510,14 +562,6 @@ const actions = {
   loadBacking:() => addSound(sounds().find(sound => sound.id === $('backing').value)),
   mix:exportMix,
   package:exportSession,
-  generate:async () => {
-    const genre = $('generateGenre').value;
-    const bpm = Number($('bpm').value);
-    const bars = Number($('bars').value);
-    if (!Number.isInteger(bpm) || bpm < 50 || bpm > 200) throw Error('Enter a whole-number tempo from 50 to 200 BPM.');
-    await addSound({ id:crypto.randomUUID(), name:genre + ' loop · ' + bpm + ' BPM', genre, bpm, bars,
-      kind:'Beat', seed:crypto.getRandomValues(new Uint32Array(1))[0] % 100000 });
-  },
   cue:() => {
     const time = Number($('cueTime').value);
     const text = $('cueText').value.trim();
@@ -586,6 +630,33 @@ $('seek').oninput = () => run(async () => {
   } else position = target;
 });
 $('record').onclick = () => run(toggleRecord);
+$('audioOutput').onchange = async event => {
+  try {
+    await changeOutput(event.target.value);
+  } catch {
+    event.target.value = outputId;
+    devicesStatus(recording || micPending ? 'Finish recording before changing playback output.' : 'The browser could not switch output. Check your device’s audio settings.');
+  }
+};
+$('chooseOutput').onclick = async event => {
+  const button = event.currentTarget;
+  if (recording || micPending || keyTake) {
+    devicesStatus('Finish recording before changing playback output.');
+    return;
+  }
+  button.disabled = true;
+  try {
+    const selected = await mediaDevices.selectAudioOutput();
+    await changeOutput(selected.deviceId);
+  } catch(error) {
+    devicesStatus(error.name === 'NotAllowedError' ? 'No output change was authorized.' : 'Could not choose an output here. Use your device’s audio settings.');
+  } finally {
+    button.disabled = false;
+  }
+};
+$('micInput').onfocus = () => { void refreshDevices(); };
+mediaDevices?.addEventListener?.('devicechange', () => { void refreshDevices(); });
+void refreshDevices();
 $('search').oninput = renderSounds;
 $('genre').onchange = renderSounds;
 $('favorites').onchange = renderSounds;
@@ -598,6 +669,7 @@ $('loginForm').onsubmit = event => {
     event.target.reset();
   });
 };
+bindResetForm($('resetPasswordForm'), () => accountClient, message => { $('resetPasswordStatus').textContent = message; });
 $('signOut').onclick = () => run(() => {
   requireIdle();
   return accountClient.signOut();
@@ -615,7 +687,7 @@ $('createAccount').onclick = () => {
 };
 window.addEventListener('hashchange', route);
 $('genre').append(option('All genres', ''), ...genres.map(genre => option(genre)));
-for (const id of ['generateGenre','catalogGenre']) $(id).append(...genres.map(genre => option(genre)));
+$('catalogGenre').append(...genres.map(genre=>option(genre)));
 $('instrument').append(...Object.keys(instruments).map(name => option(name)));
 
 function tick() {
