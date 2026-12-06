@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { genres, instruments, generatePattern, analyzeAudio, schedulePattern, renderPattern, updatePreference } from '../genesis-engine.mjs';
 
-test('four original genres generate reproducible 16-step bars with different grooves', () => {
+test('original genres generate reproducible 16-step bars with different grooves', () => {
   const family = genres.map(({id})=>generatePattern({genre:id,seed:'test',variant:'pocket'}));
-  assert.equal(family.length,4);
+  assert.equal(family.length,genres.length);
   for (const p of family) {
     assert.deepEqual(p,generatePattern({genre:p.genre,seed:p.seed,variant:'pocket'}));
     assert.deepEqual(p.tracks.map(t=>t.id),instruments.map(i=>i.id));
@@ -12,9 +12,9 @@ test('four original genres generate reproducible 16-step bars with different gro
     assert.ok(p.tracks.find(t=>t.id==='kick').steps.some(Boolean));
     assert.ok(p.tracks.find(t=>t.id==='snare').steps.some(Boolean));
   }
-  assert.equal(new Set(family.map(p=>p.tracks.find(t=>t.id==='kick').steps.map(Boolean).join())).size,4);
-  assert.ok(family[2].tracks.find(t=>t.id==='sax').steps.some(Boolean));
-  assert.ok(family[3].tracks.find(t=>t.id==='guitar').steps.some(Boolean));
+  assert.equal(new Set(family.map(p=>p.tracks.find(t=>t.id==='kick').steps.map(Boolean).join())).size,genres.length);
+  assert.ok(family.find(p=>p.genre==='rnb').tracks.find(t=>t.id==='sax').steps.some(Boolean));
+  assert.ok(family.find(p=>p.genre==='country').tracks.find(t=>t.id==='guitar').steps.some(Boolean));
   assert.equal(generatePattern({genre:'invalid',bpm:999,bars:0}).bpm,200);
 });
 
@@ -108,14 +108,14 @@ test('retry learns an alternate groove and guarantees a new rhythmic output', ()
 test('blend tracks contributions from every selected source and new attempts honor negative feedback', () => {
   const patterns=genres.map(({id})=>generatePattern({genre:id,seed:id,variant:'pocket'}));
   const p=blendPatterns(patterns,{seed:'same'});
-  assert.equal(p.sourceCount,4);
-  assert.deepEqual([...new Set(p.sections.flatMap(s=>s.sources))].sort(),[0,1,2,3]);
+  assert.equal(p.sourceCount,patterns.length);
+  assert.deepEqual([...new Set(p.sections.flatMap(s=>s.sources))].sort(),patterns.map((_,i)=>i));
   assert.equal(p.minorByBar.length,p.bars);
   assert.ok(p.tracks.find(t=>t.id==='guitar').steps.some(Boolean));
   const preferences=updatePreference({},p,-1);
   assert.ok(preferences.blend[p.blendVariant]<0);
   const q=retryPattern(p,{seed:'same',preferences,patterns});
-  assert.equal(q.sourceCount,4);
+  assert.equal(q.sourceCount,patterns.length);
   assert.notEqual(p.blendVariant,q.blendVariant);
   assert.notDeepEqual(structure(p),structure(q));
 });
@@ -199,4 +199,21 @@ test('reference remake uses a strong nearby low-note hint on a synthesized bass 
   const guided=generateArrangement({...options,referencePercussion:true,analysis:{pitchHints:[{at:step*15/140,midi:36+pitch,confidence:.94}]}});
   assert.equal(guided.tracks.find(t=>t.id==='bass').notes[step]%12,pitch);
   assert.equal(guided.bars,original.bars);
+});
+
+test('Chicago drill and bounce trap make different full songs with their own drum and bass pockets',()=>{
+  const build=genre=>generateArrangement({genre,seed:'street',variant:'pocket',targetSeconds:150});
+  const drill=build('drill'), bounce=build('bounce'), stock=build('hiphop');
+  for(const p of [drill,bounce]) {
+    assert.ok(patternDuration(p)>=120 && patternDuration(p)<=180);
+    const snare=p.tracks.find(t=>t.id==='snare').steps;
+    const kick=p.tracks.find(t=>t.id==='kick').steps;
+    const bass=p.tracks.find(t=>t.id==='bass');
+    assert.notDeepEqual(kick,stock.tracks.find(t=>t.id==='kick').steps);
+    assert.ok(snare.some(Boolean));
+    assert.ok(new Set(bass.notes.filter(Number.isFinite)).size>3);
+    assert.ok(updatePreference({},p,1)[p.genre].pocket>0);
+    assert.deepEqual(p,build(p.genre));
+  }
+  assert.notDeepEqual(drill.tracks.find(t=>t.id==='hat').steps,bounce.tracks.find(t=>t.id==='hat').steps);
 });

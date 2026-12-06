@@ -1,5 +1,7 @@
 export const genres = [
   {id:'hiphop',label:'Hip-Hop / Trap',bpm:142},
+  {id:'drill',label:'Chicago Drill',bpm:144},
+  {id:'bounce',label:'Bounce Trap',bpm:152},
   {id:'gospel',label:'Gospel Trap',bpm:132},
   {id:'rnb',label:'R&B',bpm:94},
   {id:'country',label:'Country',bpm:108}
@@ -26,6 +28,8 @@ function randomFrom(seed) {
 
 const grooves = {
   hiphop: {kick:[0,6,10,14], snare:[8], clap:[8], hat:[0,2,4,6,8,10,12,14], openhat:[7], bass:[0,6,10,14], keys:[0,8], sax:[11,14], roots:[36,36,44,43], minor:true},
+  drill: {kick:[0,5,11,14], snare:[8], clap:[15], hat:[0,2,6,7,10,13,15], openhat:[11], bass:[0,5,11,14], keys:[0,6,12], roots:[37,37,40,38], minor:true},
+  bounce: {kick:[0,3,7,10,13], snare:[8,12], clap:[4,12], hat:[0,2,4,6,8,9,12,14,15], openhat:[3,11], bass:[0,3,7,10,13], keys:[0,3,10,14], guitar:[7,12], roots:[41,41,44,46], minor:true},
   gospel: {kick:[0,5,10,13], snare:[8], clap:[8,15], hat:[0,2,4,6,8,10,12,14], openhat:[7,15], bass:[0,5,10,13], keys:[0,4,8,12], sax:[6,14], roots:[36,41,45,43]},
   rnb: {kick:[0,7,10], snare:[4,12], clap:[12], hat:[0,2,5,8,10,13], openhat:[15], bass:[0,7,10], keys:[0,6,11], sax:[11,14], roots:[33,38,43,40], minor:true},
   country: {kick:[0,8], snare:[4,12], hat:[0,2,4,6,8,10,12,14], bass:[0,8], keys:[0,8], guitar:[0,2,4,6,8,10,12,14], roots:[43,48,43,50]}
@@ -53,7 +57,9 @@ export function generatePattern({genre='hiphop', bpm, seed='genesis-01', analysi
   bpm = Math.round(clamp(finite(bpm ?? (analysis?.confidence >= .28 ? analysis.bpm : undefined),info.bpm),55,200));
   bars = Math.round(clamp(finite(bars,4),1,8));
   const stepSeconds = 15/bpm;
-  const swing = genre === 'rnb' ? .19 : genre === 'country' ? .07 : .03;
+  const swing = genre === 'rnb' ? .19 : genre === 'country' ? .07 : genre==='bounce' ? .10 : genre==='drill' ? .02 : .03;
+  const street = genre==='drill' || genre==='bounce';
+  const rootShift = street ? [-2,0,2,3][Math.floor(randomFrom(String(seed).split('/')[0]+':root')()*4)] : 0;
   const pauseFractions = new Set((Array.isArray(analysis?.pauses) ? analysis.pauses : [])
     .filter(p=>Number.isFinite(p?.start) && p.end-p.start>=.16)
     .map(p=>Math.round(p.start/stepSeconds)).filter(i=>i>=0 && i<bars*16));
@@ -70,12 +76,17 @@ export function generatePattern({genre='hiphop', bpm, seed='genesis-01', analysi
         if (id==='hat') hits.push(13,15);
         if (id==='snare') hits.push(13,15);
       }
-      for (const hit of hits) {
+      if (street && bar%2) {
+        if (id==='kick' || id==='bass') hits=hits.map(x=>x===g.kick[1] ? x+1 : x);
+        if (id==='snare' && genre==='drill' && variant!=='sparse') hits.push(15);
+        if (id==='hat' && genre==='bounce' && variant==='pocket') hits.push(11,13);
+      }
+      for (const hit of new Set(hits)) {
         const index=bar*16+hit;
         steps[index]=.47+.41*rng();
-        const root=g.roots[bar%g.roots.length];
-        if (id==='bass') notes[index]=root + (hit===14 && variant==='busy' ? 12 : 0);
-        if (id==='keys' || id==='guitar') notes[index]=root+12+(hit%3===1 ? 7 : 0);
+        const root=g.roots[bar%g.roots.length]+rootShift;
+        if (id==='bass') notes[index]=root + (genre==='drill' ? (hit===14 ? -5 : hit===11 ? 7 : 0) : genre==='bounce' && hit===13 ? 12 : hit===14 && variant==='busy' ? 12 : 0);
+        if (id==='keys' || id==='guitar') notes[index]=root+12+(genre==='drill' ? (hit===12 ? 12 : hit===6 ? 3 : 0) : genre==='bounce' ? (hit===14 ? 15 : hit===10 ? 7 : 0) : hit%3===1 ? 7 : 0);
         if (id==='sax') notes[index]=root+24+[0,g.minor?3:4,7,12][Math.floor(rng()*4)];
       }
     }
@@ -508,17 +519,32 @@ function noise(ctx,dest,at,{type='highpass',hz=1500,level,decay=.12},sources) {
   src.connect(filter).connect(gain).connect(dest);
   src.start(at);src.stop(at+decay+.01);sources.add(src); src.onended=()=>sources.delete(src);
 }
-function playHit(ctx,dest,id,at,v,n,minor,sources) {
+function playHit(ctx,dest,id,at,v,n,minor,sources,{style,slide=0,roll=0,step=.104}={}) {
   switch(id){
     case 'kick': oscillator(ctx,dest,at,{hz:145,end:46,level:v*.58,decay:.30},sources); break;
     case 'snare':
       noise(ctx,dest,at,{hz:1500,level:v*.27,decay:.15},sources);
       oscillator(ctx,dest,at,{type:'triangle',hz:191,end:112,level:v*.12,decay:.11},sources);break;
     case 'clap': for(const offset of [0,.012,.024]) noise(ctx,dest,at+offset,{type:'bandpass',hz:2050,level:v*.16,decay:offset?.10:.042},sources);break;
-    case 'hat': noise(ctx,dest,at,{hz:6700,level:v*.13,decay:.05},sources);break;
+    case 'hat':
+      noise(ctx,dest,at,{hz:6700,level:v*.13,decay:.05},sources);
+      for(let i=1;i<=roll;i++) noise(ctx,dest,at+step*i/(roll+1),{hz:7000,level:v*.09/(1+i*.22),decay:.032},sources);
+      break;
     case 'openhat': noise(ctx,dest,at,{hz:5800,level:v*.12,decay:.29},sources);break;
-    case 'bass': oscillator(ctx,dest,at,{hz:frequency(n??36)*1.04,end:frequency(n??36),level:v*.30,attack:.01,decay:.33},sources);break;
-    case 'keys': for(const interval of [0,minor?3:4,7]) oscillator(ctx,dest,at,{type:'triangle',hz:frequency((n??48)+interval),level:v*.055,attack:.02,decay:.44},sources);break;
+    case 'bass': {
+      const hz=frequency(n??36);
+      oscillator(ctx,dest,at,{hz:hz*1.04,end:hz*2**(slide/12),level:v*.30,attack:.01,decay:slide?.25:.33},sources);
+      if(style==='drill'||style==='bounce') oscillator(ctx,dest,at,{type:'triangle',hz:hz*2,end:hz*2*2**(slide/12),level:v*.041,attack:.014,decay:.19},sources);
+      break;
+    }
+    case 'keys':
+      if(style==='drill'||style==='bounce') {
+        const hz=frequency((n??48)+12);
+        oscillator(ctx,dest,at,{type:'triangle',hz,level:v*.086,attack:.009,decay:style==='drill'?.60:.26},sources);
+        oscillator(ctx,dest,at,{hz:hz*(style==='drill'?2.011:2),level:v*.026,attack:.007,decay:style==='drill'?.29:.13},sources);
+        if(style==='drill') oscillator(ctx,dest,at+.018,{hz:hz*1.5006,level:v*.034,attack:.028,decay:.48},sources);
+      } else for(const interval of [0,minor?3:4,7]) oscillator(ctx,dest,at,{type:'triangle',hz:frequency((n??48)+interval),level:v*.055,attack:.02,decay:.44},sources);
+      break;
     case 'guitar':
       oscillator(ctx,dest,at,{type:'triangle',hz:frequency(n??55),level:v*.10,decay:.22},sources);
       oscillator(ctx,dest,at,{type:'sine',hz:2*frequency(n??55),level:v*.045,decay:.12},sources);break;
@@ -555,7 +581,10 @@ export function schedulePattern(ctx, pattern, {at=ctx.currentTime+.035,destinati
         if(velocity<=0) continue;
         const n=track.notes?.[next], note=Number.isFinite(n)?clamp(n,24,96):undefined;
         const minor=Array.isArray(pattern.minorByBar)?pattern.minorByBar[Math.floor(next/16)]:pattern.minor;
-        playHit(ctx,group,track.id,Math.max(ctx.currentTime,when),velocity,note,Boolean(minor),sources);
+        const style=pattern.genre, local=next%16, bar=Math.floor(next/16);
+        const roll=track.id==='hat' ? (style==='drill' && [7,15].includes(local) ? (bar%2 ? 2 : 1) : style==='bounce' && [6,15].includes(local) ? 2 : 0) : 0;
+        const slide=track.id==='bass' ? (style==='drill' && local===14 ? (bar%2?7:-5) : style==='bounce' && local===13 ? -7 : 0) : 0;
+        playHit(ctx,group,track.id,Math.max(ctx.currentTime,when),velocity,note,Boolean(minor),sources,{style,roll,slide,step});
       }
     }
   };

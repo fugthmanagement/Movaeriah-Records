@@ -39,6 +39,14 @@ async function play(pattern, label, startBar = 0) {
   playingTimer = setTimeout(() => { playing = undefined; if ($('stop')) $('stop').disabled = true; status('Playback finished.'); }, 1000 * (playing.duration + .45));
 }
 const samples = [
+  ['Blue Line After Dark','drill',144,'Dark bell tones, a half-time snare and sliding low-end.'],
+  ['Cold Platform','drill',140,'A sparse minor-key verse with quick hat rolls.'],
+  ['Corner Echo','drill',146,'Off-grid-feeling kick placements and a lean bell hook.'],
+  ['Wind Tunnel','drill',148,'Hard stops and 808 slides, with a stripped-down bridge.'],
+  ['Fast Lane Bounce','bounce',152,'Springy claps, rising 808 accents, and bright plucks.'],
+  ['Pressure Check','bounce',156,'Busy hat rolls and a snappy two-bar pocket.'],
+  ['No Coasting','bounce',150,'A syncopated low-end with room to punch in vocals.'],
+  ['Glow on Go','bounce',154,'Short melodic stabs and quick kick-and-clap exchanges.'],
   ['After Hours','hiphop',146,'A deep 808, tight hats and a half-time backbeat.'],
   ['Brick & Brass','hiphop',136,'A heavier drum pocket with room for a verse.'],
   ['Sunday Lift','gospel',144,'Gospel-inspired chords against trap drums.'],
@@ -126,6 +134,8 @@ function showLibrary() {
     }));
   };
   filter.onchange = draw;
+  const selection = new URLSearchParams(location.search).get('genre');
+  if(genres.some(g=>g.id===selection)) filter.value=selection;
   draw();
 }
 
