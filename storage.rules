@@ -1,10 +1,32 @@
 rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
+    function signedIn() { return request.auth != null; }
+    function owner(uid) { return signedIn() && request.auth.uid == uid; }
+    function admin() { return signedIn() && request.auth.token.get('admin', false) == true; }
+    function producer() { return signedIn() && request.auth.token.get('producer', false) == true; }
+    function job(id) { return firestore.get(/databases/(default)/documents/productionRequests/$(id)).data; }
+    function fileOK() {
+      return request.resource.size > 0 && request.resource.size < 50 * 1024 * 1024
+        && request.resource.contentType.matches('audio/.*');
+    }
     match /users/{userId}/studio/tracks/{fileName} {
-      allow read: if request.auth != null && request.auth.uid == userId;
-      allow write: if request.auth != null && request.auth.uid == userId
-        && request.resource.size < 100 * 1024 * 1024;
+      allow read: if owner(userId);
+      allow write: if owner(userId) && request.resource.size < 100 * 1024 * 1024;
+    }
+    match /productionRequests/{jobId}/source {
+      allow get: if signedIn() && (owner(job(jobId).artistId)
+        || (admin() && job(jobId).status in ['submitted', 'claimed', 'delivered'])
+        || (producer() && owner(job(jobId).producerId) && job(jobId).status in ['claimed', 'delivered']));
+      allow create, update: if signedIn() && owner(job(jobId).artistId) && job(jobId).status == 'draft' && fileOK();
+      allow delete: if signedIn() && owner(job(jobId).artistId) && job(jobId).status == 'draft';
+    }
+    match /productionRequests/{jobId}/result {
+      allow get: if signedIn() && ((owner(job(jobId).artistId) && job(jobId).status == 'delivered')
+        || ((producer() || admin()) && owner(job(jobId).producerId) && job(jobId).status in ['claimed', 'delivered'])
+        || (admin() && job(jobId).status == 'delivered'));
+      allow create, update: if signedIn() && (producer() || admin()) && owner(job(jobId).producerId)
+        && job(jobId).status == 'claimed' && fileOK();
     }
   }
 }
