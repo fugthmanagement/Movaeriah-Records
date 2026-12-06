@@ -1,4 +1,6 @@
-import { genres, generateArrangement, blendPatterns, retryPattern, analyzeAudio, schedulePattern, renderPattern, updatePreference, genesisTools, drumBlueprints, generateDrumBlueprint, readRhythmSheet, generateFromRhythmSheet, rhythmFingerprint, rhythmSheetFromAnalysis, composeFromRoot, describeRoot } from './genesis-engine.mjs';
+import { genres, generateArrangement, blendPatterns, retryPattern, analyzeAudio, schedulePattern, renderPattern, updatePreference, genesisTools, readRhythmSheet, generateFromRhythmSheet, rhythmFingerprint, rhythmSheetFromAnalysis, composeFromRoot, describeRoot, composerInstruments, composerDirections, approveArrangement } from './genesis-engine.mjs';
+import { focusRoots,focusCatalog,getFocusRoot,getFocusPreset,playFocusPreset } from './focused-catalog.mjs';
+import { ARRANGEMENT_SHEET_FORMAT,readArrangementSheet,writeArrangementSheet } from './arrangement-sheet.mjs';
 import { wave } from './audio.js';
 import { connectAccount } from './account.js';
 
@@ -45,40 +47,8 @@ async function play(pattern, label, startBar = 0) {
   status('Playing ' + label + ' · ' + clock(durationOf(pattern)) + (startBar ? ' · from bar ' + (startBar+1) : ''));
   playingTimer = setTimeout(() => { playing = undefined; nowPlaying=undefined; if ($('stop')) $('stop').disabled = true; status('Playback finished.'); }, 1000 * (playing.duration + .45));
 }
-const samples = [
-  ['Blue Line After Dark','drill',144,'Dark bell tones, a half-time snare and sliding low-end.'],
-  ['Cold Platform','drill',140,'A sparse minor-key verse with quick hat rolls.'],
-  ['Corner Echo','drill',146,'Off-grid-feeling kick placements and a lean bell hook.'],
-  ['Wind Tunnel','drill',148,'Hard stops and 808 slides, with a stripped-down bridge.'],
-  ['Fast Lane Bounce','bounce',152,'Springy claps, rising 808 accents, and bright plucks.'],
-  ['Pressure Check','bounce',156,'Busy hat rolls and a snappy two-bar pocket.'],
-  ['No Coasting','bounce',150,'A syncopated low-end with room to punch in vocals.'],
-  ['Glow on Go','bounce',154,'Short melodic stabs and quick kick-and-clap exchanges.'],
-  ['After Hours','hiphop',146,'A deep 808, tight hats and a half-time backbeat.'],
-  ['Brick & Brass','hiphop',136,'A heavier drum pocket with room for a verse.'],
-  ['Sunday Lift','gospel',144,'Gospel-inspired chords against trap drums.'],
-  ['Choir Steps','gospel',152,'A brighter bounce for a hook or chorus.'],
-  ['Rose Gold','rnb',92,'A softer groove for stacked vocals.'],
-  ['Velvet Room','rnb',88,'An unhurried groove for a late-night melody.'],
-  ['Backroad Lights','country',104,'A warm country pocket for a lead vocal.'],
-  ['Porch Radio','country',112,'A steady country rhythm with room to tell a story.'],
-  ['Night Bus','hiphop',152,'Skittering hats over a heavy 808 pocket.'],
-  ['Side Street','hiphop',140,'Space in the verse, heavier drums in the hook.'],
-  ['Concrete Moon','hiphop',134,'Dark keys and sharp rim accents.'],
-  ['Late Checkout','hiphop',148,'A fast trap grid with a measured backbeat.'],
-  ['Open Doors','gospel',138,'Bright keys, claps and a rising hook.'],
-  ['First Light','gospel',142,'Warm chords and an open drum pocket.'],
-  ['Amen Corner','gospel',134,'Room to call and respond over rolling hats.'],
-  ['Sunday Drive','gospel',146,'Bouncy drums and a lighter bridge.'],
-  ['Slow Burn','rnb',80,'A slow pocket for layered harmonies.'],
-  ['Silk & Smoke','rnb',96,'Soft keys, sax accents and late-night swing.'],
-  ['Blue Hour','rnb',90,'A loose groove with a softer verse.'],
-  ['Stay Awhile','rnb',86,'A steady rhythm with room to stretch a vocal.'],
-  ['County Line','country',106,'Plucked guitar with a steady backbeat.'],
-  ['Dust on the Dash','country',114,'A brisk pocket for a story-led verse.'],
-  ['Somewhere South','country',100,'An easy country groove with an open bridge.'],
-  ['Long Way Home','country',110,'A warm guitar-led rhythm and a lift in the hook.'],
-];
+const samples=focusCatalog;
+const styleNames={drill:'Chicago Drill',trap:'Trap Rap',fusion:'Chicago × Trap'};
 function addGenreOptions(select) {
   for (const genre of genres) {
     const o = element('option', genre.label);
@@ -121,28 +91,29 @@ function showLibrary() {
   }
   halt.onclick=()=>{ if(playing) pause(); else if(song) preview(song.pattern,song.title,pausedBar).catch(e=>status(errorText(e))); };
   position.onchange=()=>{ if(song) preview(song.pattern,song.title,Number(position.value)).catch(e=>status(errorText(e))); };
-  addGenreOptions(filter);
-  const draw = () => {
+  for (const [id,label] of Object.entries(styleNames)){
+    const option=element('option',label);option.value=id;filter.append(option);
+  }
+  const draw=()=>{
     status('');
-    $('cards').replaceChildren(...samples.filter(([,genre]) => !filter.value || filter.value === genre).map(([name,genre,bpm,description]) => {
-      const card = element('article',undefined,'card');
-      const label = genres.find(g => g.id === genre).label;
-      const sample = () => generateArrangement({genre,bpm,seed:name,targetSeconds:150});
-      const listen = element('button','▶ Preview');
-      listen.onclick = () => preview(sample(), name).catch(e => status(errorText(e)));
-      const stopButton = element('button','Stop');
-      stopButton.onclick = () => { stop(); pausedBar=0; originBar=0; sync(); status('Preview stopped.'); };
-      const open = element('a','Edit in Genesis ↗','primary');
-      open.href = './genesis.html?' + new URLSearchParams({genre,bpm,seed:name});
-      open.target = '_blank'; open.rel = 'noopener';
-      const actions = element('div',undefined,'row'); actions.append(listen,stopButton,open);
-      card.append(element('span',label + ' · ' + bpm + ' BPM · ' + clock(durationOf(sample())),'eyebrow'),element('h3',name),element('span',description,'muted'),actions);
+    $('cards').replaceChildren(...samples.filter(p=>!filter.value||filter.value===p.style).map(preset=>{
+      const root=getFocusRoot(preset.rootId), card=element('article',undefined,'card');
+      const listen=element('button','▶ Preview');
+      listen.onclick=async()=>{try{await preview(playFocusPreset(preset),preset.title);}catch(e){status(errorText(e));}};
+      const stopButton=element('button','Stop');
+      stopButton.onclick=()=>{stop();pausedBar=0;originBar=0;sync();status('Preview stopped.');};
+      const open=element('a','Edit in Genesis ↗','primary');
+      open.href='./genesis.html?'+new URLSearchParams({preset:preset.id})+'#composer';
+      open.target='_blank';open.rel='noopener';
+      const actions=element('div',undefined,'row');actions.append(listen,stopButton,open);
+      card.append(element('span',root.label+' · '+styleNames[preset.style],'eyebrow'),element('h3',preset.title),
+        element('span',preset.description,'muted'),element('span','About '+clock(preset.length),'muted'),actions);
       return card;
     }));
   };
-  filter.onchange = draw;
-  const selection = new URLSearchParams(location.search).get('genre');
-  if(genres.some(g=>g.id===selection)) filter.value=selection;
+  filter.onchange=draw;
+  const selection=new URLSearchParams(location.search).get('genre');
+  if(Object.hasOwn(styleNames,selection))filter.value=selection;
   draw();
 }
 
@@ -180,34 +151,37 @@ function showGenesis() {
   let pattern, analysis, bar = 0, recording, recordTimeout, referenceRevision = 0, pendingMic = false, isAdmin = false;
   let referenceURL, history = [], activeUsesReference = false, activeSources = [], playbackStep=-1;
   let pickedStemFile, stems=[], stemAbort, stemURLs=[], stemSource, activeStyle, activeDrumBlueprint, activeRhythmSheet;
-  let localSheets=read(rhythmSheetsKey,[]), composerResult, activeComposer;
+  let localSheets=read(rhythmSheetsKey,[]), composerResult, activeComposer, paletteKey, syncingPalette=false;
   const styleLabel={'drill':'Chicago Drill','trap':'Trap Rap','fusion':'Chicago Drill × Trap Rap'};
+  const instrumentIds=new Set(composerInstruments.map(x=>x.id));
+  for(const direction of composerDirections){const o=element('option',direction.label);o.value=direction.id;$('composer-direction').append(o);}
   let composerPrefs=read(composerKey,{});
   if(!composerPrefs || typeof composerPrefs!=='object')composerPrefs={};
   const composerText=value=>{ $('composer-status').textContent=value; };
   function rootByKey(key) {
     if(!key)return null;
+    if(key.startsWith('focus:'))return getFocusRoot(key)??null;
     if(key.startsWith('sheet:')){
       const s=localSheets.find(x=>x.id===key.slice(6));
-      return s?{type:'sheet',id:key,title:s.value.title,data:s.value,tag:s.tag}:null;
+      return s?{type:'sheet',id:key,title:s.value.title,data:s.value,tag:s.tag,instruments:s.instruments,tonic:s.tonic}:null;
     }
     if(!key.startsWith('take:'))return null;
-    const h=history.find(x=>x.id===key.slice(5) && (x.pattern?.root || x.pattern?.rhythmFingerprint));
+    const h=history.find(x=>x.id===key.slice(5) && (x.pattern?.root || x.pattern?.rhythmFingerprint || x.pattern?.importedPlayable));
     if(!h)return null;
     const parent=h.pattern.rhythmFingerprint?localSheets.find(x=>{
       try{return rhythmFingerprint(x.value)===h.pattern.rhythmFingerprint;}catch{return false;}
     }):null;
-    return {type:'pattern',id:key,title:h.name,data:h.pattern,tag:h.pattern.style||parent?.tag||h.pattern.genre};
+    return {type:'pattern',id:key,title:h.name,data:h.pattern,tag:h.pattern.style||parent?.tag||h.pattern.genre,instruments:h.pattern.tracks?.map(t=>t.id),tonic:h.pattern.tonic??parent?.tonic};
   }
   function composerOptions(){
     const keys=['composer-root','composer-donor-a','composer-donor-b'];
     const prior=keys.map(key=>$(key).value||composerPrefs[key]);
     const primary=localSheets.map(item=>({id:'sheet:'+item.id,name:item.value.title}));
-    const rooted=history.filter(item=>item.pattern?.root || item.pattern?.rhythmFingerprint);
+    const rooted=history.filter(item=>item.pattern?.root || item.pattern?.rhythmFingerprint || item.pattern?.importedPlayable);
     for(const [i,key] of keys.entries()){
       const node=$(key);
       const first=element('option',i===0?'Choose root':'None');first.value='';
-      const groups=[['Private rhythm sheets',primary],['Saved reference takes',rooted.map(x=>({id:'take:'+x.id,name:x.name}))]];
+      const groups=[['Three focus guides',focusRoots.map(x=>({id:x.id,name:x.title}))],['Private rhythm sheets',primary],['Saved reference takes',rooted.map(x=>({id:'take:'+x.id,name:x.name}))]];
       node.replaceChildren(first);
       for(const [label,items] of groups){
         if(!items.length)continue;
@@ -219,8 +193,31 @@ function showGenesis() {
     }
     describeSelection();
   }
+  const checkedPalette=()=>Array.from($('composer-instruments').querySelectorAll('input:checked'),x=>x.value);
+  function paletteFor(root){
+    if(Array.isArray(root?.instruments)&&root.instruments.some(id=>instrumentIds.has(id))) return root.instruments.filter(id=>instrumentIds.has(id));
+    const bpm=root?.data?.bpm;
+    const guide=Number.isFinite(bpm)?focusRoots.slice().sort((a,b)=>Math.abs(a.data.bpm-bpm)-Math.abs(b.data.bpm-bpm))[0]:focusRoots[0];
+    return guide.instruments.filter(id=>instrumentIds.has(id));
+  }
+  function refreshPalette(root,reset=false){
+    const key=root?.id||'';
+    if(paletteKey===key&&!reset)return;
+    paletteKey=key;
+    const stored=composerPrefs.palettes?.[key];
+    const selected=new Set(!reset&&Array.isArray(stored)?stored:paletteFor(root));
+    syncingPalette=true;
+    $('composer-instruments').replaceChildren(...composerInstruments.map(instrument=>{
+      const input=element('input'), label=element('label',undefined,'check');
+      input.type='checkbox';input.value=instrument.id;input.checked=selected.has(instrument.id);
+      input.onchange=()=>{if(syncingPalette)return;storeComposer();updateInstrumentTake();};
+      label.append(input,element('span',instrument.label));return label;
+    }));
+    syncingPalette=false;
+  }
   function describeSelection(){
     const root=rootByKey($('composer-root').value), controls=[$('compose-song'),$('compose-random')];
+    refreshPalette(root);
     controls.forEach(el=>el.disabled=!root);
     if(!root){$('composer-root-details').textContent='Import a rhythm pack or save a take to create its root.';return;}
     try{
@@ -230,16 +227,17 @@ function showGenesis() {
     }catch(e){$('composer-root-details').textContent=errorText(e);controls.forEach(el=>el.disabled=true);}
   }
   function storeComposer(){
-    for(const id of ['composer-root','composer-donor-a','composer-donor-b','composer-style','composer-length'])composerPrefs[id]=$(id).value;
-    composerPrefs.include808=$('composer-808').checked;
+    for(const id of ['composer-root','composer-donor-a','composer-donor-b','composer-style','composer-length','composer-direction'])composerPrefs[id]=$(id).value;
+    if(paletteKey){if(!composerPrefs.palettes||typeof composerPrefs.palettes!=='object')composerPrefs.palettes={};composerPrefs.palettes[paletteKey]=checkedPalette();}
     save(composerKey,composerPrefs);
   }
-  for (const id of ['composer-root','composer-donor-a','composer-donor-b','composer-style','composer-length','composer-808']){
-    $(id).onchange=()=>{storeComposer();describeSelection();};
+  for (const id of ['composer-root','composer-donor-a','composer-donor-b','composer-style','composer-length','composer-direction']){
+    $(id).onchange=()=>{describeSelection();storeComposer();};
   }
+  $('composer-reset-palette').onclick=()=>{refreshPalette(rootByKey($('composer-root').value),true);storeComposer();updateInstrumentTake();};
   if(['auto','drill','trap','fusion'].includes(composerPrefs['composer-style']))$('composer-style').value=composerPrefs['composer-style'];
   if(['120','150','180'].includes(composerPrefs['composer-length']))$('composer-length').value=composerPrefs['composer-length'];
-  if(typeof composerPrefs.include808==='boolean')$('composer-808').checked=composerPrefs.include808;
+  if(composerDirections.some(x=>x.id===composerPrefs['composer-direction']))$('composer-direction').value=composerPrefs['composer-direction'];
   function installSheets(sheets){
     const seen=new Set(), inserted=[];
     for(const x of sheets){
@@ -248,7 +246,9 @@ function showGenesis() {
       const prior=localSheets.find(item=>item.value.title===value.title);
       const rawTag=x.style||x.genre||x.analysis?.style;
       const tag=['drill','trap','fusion'].includes(rawTag)?rawTag:prior?.tag;
-      inserted.push({id:prior?.id||newSeed(),value,tag});
+      const instruments=Array.isArray(x.defaultInstruments)?x.defaultInstruments.filter(id=>instrumentIds.has(id)):prior?.instruments;
+      const tonic=Number.isFinite(x.tonic)?x.tonic:prior?.tonic;
+      inserted.push({id:prior?.id||newSeed(),value,tag,instruments,tonic});
     }
     localSheets=[...inserted,...localSheets.filter(r=>!seen.has(r.value.title))].slice(0,24);
     const persisted=save(rhythmSheetsKey,localSheets);
@@ -257,23 +257,6 @@ function showGenesis() {
   }
   if(!Array.isArray(localSheets))localSheets=[];
   localSheets=localSheets.filter(sheet=>sheet&&typeof sheet.id==='string'&&sheet.value);
-  const familyLabels={};
-  const blueprintSelect=$('blueprint');
-  const automatic=element('option','Random · drill and trap pockets');
-  automatic.value='';
-  const all=element('option','Random · all '+drumBlueprints.length+' blueprints');all.value='all';
-  blueprintSelect.replaceChildren(automatic,all);
-  for(const blueprint of drumBlueprints){
-    let group=familyLabels[blueprint.family];
-    if(!group){
-      group=document.createElement('optgroup');
-      group.label=blueprint.familyLabel || blueprint.family;
-      familyLabels[blueprint.family]=group;
-      blueprintSelect.append(group);
-    }
-    const option=element('option',blueprint.label);
-    option.value=blueprint.id;group.append(option);
-  }
   const updateLength=()=>Number($('length').value);
   const selectedSheet=()=>localSheets.find(item=>item.id===$('sheet-select').value);
   function updateSheetState() {
@@ -296,6 +279,14 @@ function showGenesis() {
     try{
       if(file.size>2*1024*1024)throw Error('Choose a rhythm sheet or pack under 2 MB.');
       const incoming=JSON.parse(await file.text());
+      if(incoming?.format===ARRANGEMENT_SHEET_FORMAT){
+        const result=readArrangementSheet(incoming);
+        const id=await archive(result);
+        showPattern(result,{event:'open imported playable sheet',mode:'imported',saveToHistory:false});
+        $('sheet-status').textContent='Playable sheet imported into saved reference takes. Open Beat Lab to hear it or use it as a song root.';
+        selectPrimary('take:'+id);
+        return;
+      }
       const sheets=incoming?.format==='movaeriah-rhythm-pack' && incoming.version===1?incoming.sheets:[incoming];
       if(!Array.isArray(sheets)||sheets.length<1||sheets.length>12)throw Error('A rhythm pack must contain 1 to 12 sheets.');
       const {inserted,persisted}=installSheets(sheets);
@@ -309,7 +300,7 @@ function showGenesis() {
     stemText('The browser splitter is not ready on this site. You can still import audio into Reference A/B.');
   }
   const svgNS='http://www.w3.org/2000/svg';
-  const colors={keys:'#ffc48c',bass:'#ff88ad',sax:'#a9b3ff',guitar:'#77d7b2'};
+  const colors={keys:'#ffc48c',piano:'#ffc48c',bass:'#ff88ad',sax:'#a9b3ff',guitar:'#77d7b2',pluck:'#e6a8f8',pad:'#9db5ff',brass:'#eedd91',organ:'#90d5d9'};
   const svg=(kind,attrs={})=>{const x=document.createElementNS(svgNS,kind);for(const [key,value] of Object.entries(attrs)) x.setAttribute(key,value);return x;};
   const pitchName=n=>['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'][((n%12)+12)%12]+(Math.floor(n/12)-1);
   const barSection=()=>[...(pattern.sections || [])].reverse().find(section=>section.startBar<=bar);
@@ -319,7 +310,7 @@ function showGenesis() {
     const section=barSection();
     title.textContent='Beat notes for bar '+(bar+1)+(section?' in '+section.name:'');
     const nodes=[title];
-    const drumRows=pattern.tracks.filter(t=>['kick','snare','clap','hat','openhat'].includes(t.id));
+    const drumRows=pattern.tracks.filter(t=>['kick','snare','clap','hat','openhat'].includes(t.id)&&!t.mute);
     const drumsOnly=!pattern.tracks.some(t=>colors[t.id]&&!t.mute&& t.steps?.some(v=>v>0));
     if(drumsOnly){
       for(const [index,row] of drumRows.entries()){
@@ -381,7 +372,7 @@ function showGenesis() {
     }
   },75);
   const selected = new Set();
-  const library = new Map(samples.map(([name,genre,bpm])=>['sample:'+name,{name,genre,bpm}]));
+  const library = new Map(samples.map(preset=>['sample:'+preset.id,preset]));
   const blendStatus = value => { $('blend-status').textContent = value; };
   if ([120,150,180].includes(Number(query.get('length')))) $('length').value = query.get('length');
   const totalSeconds = () => Number($('length').value);
@@ -397,7 +388,7 @@ function showGenesis() {
     const grid = element('div',undefined,'grid');
     grid.append(element('span','Instrument'));
     for (let step = 0; step < 16; step++) grid.append(element('span',String(step + 1)));
-    for (const track of pattern.tracks) {
+    for (const track of pattern.tracks.filter(t=>!t.mute)) {
       grid.append(element('span',track.label));
       for (let step = 0; step < 16; step++) {
         const i = bar*16+step;
@@ -442,8 +433,8 @@ function showGenesis() {
   function showPattern(next,{usesReference=false,sources=[],event='generateArrangement',reward,previous,saveToHistory=true,mode,blueprint,rhythmSheet,composer} = {}) {
     stop(); bar=0; pattern=next; activeUsesReference=usesReference; activeSources=sources;
     activeStyle=mode;activeDrumBlueprint=blueprint;activeRhythmSheet=rhythmSheet;activeComposer=composer;
-    const meta=next.blueprint?.label || next.blueprintLabel || drumBlueprints.find(b=>b.id===next.blueprintId)?.label || blueprint?.label;
-    $('blueprint-info').textContent=(composer?'Root: '+composer.roots[0].title+' · '+(styleLabel[composer.options.style]||'Root arrangement'):meta?meta+' · Drum-first':rhythmSheet?rhythmSheet.title+' · '+(mode==='sheet-exact'?'Grid playback':'New take from this grid'):'')+
+    const meta=next.title || next.blueprint?.label || next.blueprintLabel || blueprint?.label;
+    $('blueprint-info').textContent=(composer?'Root: '+composer.roots[0].title+' · '+(styleLabel[composer.options.style]||'Root arrangement'):rhythmSheet?rhythmSheet.title+' · '+(mode==='sheet-exact'?'Grid playback':'New take from this grid'):meta||'')+
       (next.blueprint?.familyLabel?' · '+next.blueprint.familyLabel:'')+(blueprint?.description?' · '+blueprint.description:'');
     const sections = (pattern.sections || [{name:'Arrangement',startBar:0}]).map(section=>{
       const option = element('option',section.name + (section.motif?' · '+section.motif:'') + ' · bar ' + (section.startBar+1));
@@ -476,20 +467,6 @@ function showGenesis() {
       $('sheet-status').textContent=mode==='exact'?'Playing the sheet with Genesis drum sounds. No source audio is used.':'Playing a new drum take drawn from this sheet.';
     }catch(e){$('sheet-status').textContent=errorText(e);}
   }
-  function randomDrums({announce=true,saveToHistory=true,reward,previous=pattern}={}) {
-    const choice=blueprintSelect.value;
-    const pool=drumBlueprints.filter(b=>(choice==='all'||['pocket','half','step','bounce','roll'].includes(b.family))&&b.id!==previous?.blueprintId);
-    const weights=pool.map(b=>1+.55*Math.max(-1,Math.min(1,Number(preferences?.['Drum blueprints']?.[b.id])||0)));
-    let vote=Math.random()*weights.reduce((a,b)=>a+b,0);
-    const idx=weights.findIndex(w=>(vote-=w)<0);
-    const fixed=choice&&choice!=='all'?choice:pool[Math.max(0,idx)]?.id;
-    const seed=newSeed();
-    const next=generateDrumBlueprint({id:fixed,seed,targetSeconds:updateLength(),previous,preferences});
-    const match=drumBlueprints.find(b=>b.id===(next.blueprintId||next.blueprint?.id)) || drumBlueprints.find(b=>b.id===fixed);
-    $('bpm').value=next.bpm;
-    showPattern(next,{event:reward?'drum blueprint retry':'random drum blueprint',mode:'drum',blueprint:match,saveToHistory,reward,previous});
-    if(announce)previewCurrent(match?.label || next.blueprint?.label || 'the new drum beat');
-  }
   fillSheets();
   $('sheet-exact').onclick=()=>playSheet('exact');
   $('sheet-new').onclick=()=>playSheet('variant');
@@ -507,11 +484,13 @@ function showGenesis() {
     const roots=[root,...Array.from(ids,rootByKey).filter(Boolean)];
     const picked=$('composer-style').value;
     const style=picked==='auto'?(roots.length>1?'fusion':styleLabel[root.tag]?root.tag:(root.tag==='bounce'?'trap':'drill')):picked;
-    return {roots,options:{style,targetSeconds:Number($('composer-length').value),include808:$('composer-808').checked}};
+    const instruments=checkedPalette();
+    return {roots,options:{style,targetSeconds:Number($('composer-length').value),direction:$('composer-direction').value,instruments,include808:instruments.includes('bass')}};
   }
   function renderComposerMap(result,setup){
     composerResult={result,setup};
     $('composer-results').hidden=false;
+    $('composer-approval').textContent=approvalText(result);
     const clips=setup.roots.map((root,i)=>{
       const data=(result.roots||[]).find(x=>x.id===root.id);
       const count=Number.isFinite(data?.contributedHits)?' · '+data.contributedHits+' hits carried into this take':'';
@@ -534,12 +513,61 @@ function showGenesis() {
       tile.append(button);return tile;
     }));
   }
+  function approvalText(result){
+    if(!result?.tracks?.some(t=>!t.mute&&t.steps.some(Boolean)))return 'No instruments selected. Playback and sheet export are paused.';
+    const qa=result.qa||approveArrangement(result);
+    const good=(qa.checks||[]).filter(x=>x.pass??x.ok).length;
+    const count=(qa.checks||[]).length;
+    const details=(qa.issues||[]).slice(0,2).map(x=>typeof x==='string'?x:x.description||x.message||x.id).filter(Boolean);
+    return (qa.approved??qa.passed??qa.ok?'Arrangement check passed':'Arrangement check flagged something')+
+      (count?' · '+good+'/'+count+' checks':'')+(details.length?' · '+details.join(' · '):'')+'.';
+  }
+  function updateInstrumentTake(){
+    if(!composerResult||!activeComposer)return;
+    const {result,setup}=composerResult;
+    if(rootByKey($('composer-root').value)?.id!==setup.roots[0].id)return;
+    const instruments=checkedPalette(), wasPlaying=Boolean(playing), fromBar=bar;
+    const nextSetup={...setup,options:{...setup.options,instruments,include808:instruments.includes('bass')}};
+    try{
+      let updated;
+      const set=new Set(instruments);
+      if(instruments.every(id=>result.tracks.some(t=>t.id===id))){
+        const tracks=result.tracks.filter(t=>set.has(t.id)), counts=[];
+        for(const t of tracks)for(let i=0;i<t.steps.length;i++){
+          const donor=t.sourceIndices?.[i];
+          if(t.steps[i]>0&&Number.isInteger(donor))counts[donor]=(counts[donor]||0)+1;
+        }
+        const sections=(result.sections||[]).map(sec=>{
+          const found=new Set();
+          for(const t of tracks)for(let i=sec.startBar*16;i<(sec.startBar+sec.bars)*16;i++){
+            const donor=t.sourceIndices?.[i];
+            if(t.steps[i]>0&&Number.isInteger(donor))found.add(donor);
+          }
+          const sources=[...found].sort((a,b)=>a-b);
+          return {...sec,sources,sourceRootIds:sources.map(i=>result.roots?.[i]?.id).filter(Boolean),sourceCount:sources.length};
+        });
+        updated={...result,tracks,sections,checkedInstruments:instruments,qa:undefined,
+          roots:result.roots?.map((root,i)=>({...root,contributedHits:counts[i]||0})),has808:set.has('bass')};
+        if(tracks.length)updated.qa=approveArrangement(updated);
+      }else{
+        updated=composeFromRoot(nextSetup.roots,{...nextSetup.options,seed:setup.seed||result.seed});
+      }
+      showPattern(updated,{mode:'composer',composer:nextSetup,event:'change instruments',saveToHistory:false});
+      renderComposerMap(updated,nextSetup);
+      bar=Math.min(fromBar,updated.bars-1);draw();
+      const count=updated.tracks.length;
+      composerText(count?count+' instrument'+(count===1?'':'s')+' in this take. The sheet and exports match.':'No instruments selected. Check one to hear the take.');
+      if(wasPlaying&&count)previewCurrent('your updated arrangement',bar);
+    }catch(e){composerText(errorText(e));}
+  }
   function composeSong({retrySetup,reward}={}){
     const setup=retrySetup||currentComposer();
     if(!setup){composerText('Choose a primary root first. Import the private pack under Rhythm Sheets if your roots are not here.');location.hash='composer';return;}
     const prior=pattern;
+    if(!setup.options.instruments?.length){composerText('Check at least one instrument, then generate again.');return;}
     try {
-      const result=composeFromRoot(setup.roots,{...setup.options,seed:newSeed(),previous:prior});
+      setup.seed=newSeed();
+      const result=composeFromRoot(setup.roots,{...setup.options,seed:setup.seed,previous:prior});
       showPattern(result,{mode:'composer',composer:setup,event:'compose from root',previous:prior,reward});
       $('bpm').value=result.bpm;
       renderComposerMap(result,setup);
@@ -549,12 +577,26 @@ function showGenesis() {
   }
   $('compose-song').onclick=()=>composeSong();
   $('compose-random').onclick=()=>composeSong();
+  function exportPlayable(result=pattern) {
+    try{
+      const payload=writeArrangementSheet(result);
+      const name=(result.title||'movaeriah-song').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,65);
+      download(new Blob([JSON.stringify(payload)],{type:'application/json'}),(name||'movaeriah-song')+'.arrangement.json');
+      status('Playable sheet exported. Import it under Rhythm Sheets to hear it or merge it as a root.');
+    }catch(e){composerText(errorText(e));status(errorText(e));}
+  }
+  $('composer-approve').onclick=()=>{
+    const result=composerResult?.result;
+    if(result)$('composer-approval').textContent=approvalText({...result,qa:undefined});
+  };
+  $('composer-sheet-download').onclick=()=>exportPlayable(composerResult?.result);
+  $('playable-export').onclick=()=>exportPlayable();
   $('composer-map-download').onclick=()=>{
     if(!composerResult)return;
     const {result,setup}=composerResult;
     const map={format:'movaeriah-arrangement-map',version:1,title:result.title||setup.roots[0].title,style:setup.options.style,bpm:result.bpm,
       bars:result.bars,durationSeconds:durationOf(result),roots:result.roots||setup.roots.map(x=>({id:x.id,title:x.title})),
-      sections:(result.sections||[]).map(section=>({...section,startsAtSeconds:section.startBar*240/result.bpm}))};
+      sections:(result.sections||[]).map(section=>({...section,startsAtSeconds:section.startBar*240/result.bpm})),instruments:result.tracks.filter(t=>!t.mute).map(t=>t.id)};
     download(new Blob([JSON.stringify(map,null,2)],{type:'application/json'}),'movaeriah-song-arrangement.json');
   };
   function generate(seed = newSeed(),usesReference=false,event='generateArrangement',saveToHistory=true, distinct=false) {
@@ -575,7 +617,8 @@ function showGenesis() {
   }
   function tally() { $('selection-count').value=selected.size + ' selected'; $('blend-button').disabled=selected.size===0; }
   function drawHistory() {
-    $('history-pool').replaceChildren(...(history.length ? history.map(entry=>rowPick('take:'+entry.id,entry.name,
+    const relevant=history.filter(item=>item.pattern?.root||item.pattern?.rhythmFingerprint||item.pattern?.importedPlayable);
+    $('history-pool').replaceChildren(...(relevant.length ? relevant.map(entry=>rowPick('take:'+entry.id,entry.name,
       clock(durationOf(entry.pattern)),()=>{
         const previous=structuredClone(entry.pattern);
         $('genre').value=previous.genre; $('bpm').value=previous.bpm;
@@ -594,15 +637,16 @@ function showGenesis() {
     const name = kind+' · '+stamp.toLocaleTimeString([], {hour:'numeric',minute:'2-digit',second:'2-digit'});
     await useTakes('readwrite',s=>s.put({id,name,pattern:take,saved:stamp.getTime()}));
     await reload();
+    return id;
   }
-  $('sample-pool').replaceChildren(...Array.from(library,([id,sample])=>rowPick(id,sample.name,labelFor(sample.genre))));
+  $('sample-pool').replaceChildren(...Array.from(library,([id,sample])=>rowPick(id,sample.title,styleNames[sample.style])));
   $('clear-picks').onclick=()=>{ selected.clear(); $('sample-pool').querySelectorAll('input').forEach(input=>input.checked=false); drawHistory(); blendStatus('Selection cleared.'); };
   $('save-take').onclick=()=>archive(pattern).then(()=>blendStatus('Saved this version on this device.'),e=>blendStatus(errorText(e)));
   $('blend-button').onclick=()=>{
     const picked = [...selected].map(id=>{
       if(library.has(id)) {
-        const {name,genre,bpm}=library.get(id);
-        return {...generateArrangement({seed:name,genre,bpm,targetSeconds:150}),displayName:name};
+        const preset=library.get(id);
+        return {...playFocusPreset(preset),displayName:preset.title};
       }
       const take=history.find(entry=>'take:'+entry.id===id);
       return take?{...take.pattern,displayName:take.name}:null;
@@ -801,9 +845,8 @@ function showGenesis() {
   };
   $('genre').onchange = () => { $('bpm').value=standardTempo(); };
   $('generate').onclick=()=>composeSong();
-  $('generate-blueprint').onclick = () => {try{randomDrums();}catch(e){status(errorText(e));}};
-  $('generate-melodic').onclick=()=>{generate(undefined,false,'new melodic arrangement',true,true);previewCurrent('the new melodic take');};
-  $('play').onclick = () => previewCurrent('your arrangement',bar);
+
+  $('play').onclick = () => pattern?.tracks?.some(t=>t.steps.some(Boolean))?previewCurrent('your arrangement',bar):status('Check an instrument before playing.');
   $('stop').onclick = () => { stop(); status('Playback stopped.'); };
   $('prev').onclick = () => { if (bar > 0) { if(playing) $('follow').checked=false; bar--; draw(); } };
   $('next').onclick = () => { if (bar + 1 < pattern.bars) { if(playing) $('follow').checked=false; bar++; draw(); } };
@@ -822,7 +865,7 @@ function showGenesis() {
     const previous=pattern,usesReference=activeUsesReference,sources=activeSources,style=activeStyle,sheet=activeRhythmSheet;
     rate(-1,previous);
     if(style==='composer'&&activeComposer){composeSong({retrySetup:activeComposer,reward:-1});return;}
-    if(style==='drum'){try{randomDrums({reward:-1,previous});}catch(e){status(errorText(e));}return;}
+
     if(sheet){
       try {
         const next=generateFromRhythmSheet(sheet,{mode:'variant',seed:newSeed(),targetSeconds:updateLength(),previous,preferences});
@@ -843,13 +886,16 @@ function showGenesis() {
   $('retry').onclick = retry;
   async function exportAudio(asSession) {
     const button = $(asSession ? 'session' : 'export');
+    if(!pattern?.tracks?.some(t=>!t.mute&&t.steps.some(Boolean))){status('Check at least one audible instrument before exporting.');return;}
     button.disabled = true; const source = structuredClone(pattern);
     try {
       status('Rendering your beat…');
       if (asSession) {
         const tracks = [];
-        for (const row of source.tracks.filter(t => !t.mute && t.steps.some(v => v > 0))) {
-          const buffer = await renderPattern({...source, tracks:[row]},{sampleRate:22050,channels:1});
+        const active=source.tracks.filter(t=>!t.mute&&t.steps.some(v=>v>0));
+        const sampleRate=active.length>9&&durationOf(source)>150?16000:22050;
+        for (const row of active) {
+          const buffer = await renderPattern({...source, tracks:[row]},{sampleRate,channels:1});
           tracks.push({name:'Genesis ' + row.label, kind:'Backing', offset:0, volume:1, mute:false, blob:await asData(wave(buffer))});
         }
         if (!tracks.length) throw Error('Turn on at least one step before exporting.');
@@ -864,8 +910,27 @@ function showGenesis() {
   }
   $('export').onclick = () => exportAudio(false);
   $('session').onclick = () => exportAudio(true);
-  if(query.get('seed')) generate(query.get('seed').slice(0,80),false,'open library beat',false);
-  else randomDrums({announce:false,saveToHistory:false});
+  function openPreset(preset,{apply=true}={}){
+    const root=getFocusRoot(preset.rootId);
+    if(apply){
+      $('composer-root').value=root.id;
+      $('composer-style').value=preset.style;
+      $('composer-direction').value=preset.direction;
+      $('composer-donor-a').value=$('composer-donor-b').value='';
+      paletteKey=undefined;
+      refreshPalette(root);
+      for(const control of $('composer-instruments').querySelectorAll('input'))control.checked=preset.instruments.includes(control.value);
+      storeComposer();describeSelection();
+    }
+    const result=playFocusPreset(preset), setup={roots:[root],options:{style:preset.style,direction:preset.direction,targetSeconds:preset.length,
+      instruments:preset.instruments,include808:preset.instruments.includes('bass')},seed:result.seed};
+    $('bpm').value=result.bpm;
+    showPattern(result,{mode:'composer',composer:setup,event:'open curated preset',saveToHistory:false});
+    renderComposerMap(result,setup);
+  }
+  const initial=getFocusPreset(query.get('preset'))||focusCatalog[0];
+  const explicit=query.has('preset');
+  openPreset(initial,{apply:explicit||!rootByKey($('composer-root').value)});
   void connectAccount(a => {
     isAdmin = a?.admin === true;
     $('diagnostics-link').hidden = !isAdmin;

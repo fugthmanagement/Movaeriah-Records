@@ -429,3 +429,75 @@ test('browser percussion hypotheses can become a round-trippable private rhythm 
   assert.deepEqual(readRhythmSheet(JSON.stringify(result)),result);
   assert.equal(composeFromRoot(result).root.id,describeRoot(result).id);
 });
+
+import { composerDirections, composerInstruments, approveArrangement } from '../genesis-engine.mjs';
+const enabled=composerInstruments.map(x=>x.id);
+test('three roots times three directions produce nine distinguishable harmonized scores',()=>{
+  const roots=[{bpm:89,tonic:6,snare:5},{bpm:83,tonic:2,snare:7},{bpm:78,tonic:1,snare:9}].map(({bpm,tonic,snare},i)=>({
+    type:'sheet',tonic,id:`test-root-${i}`,data:{...sparseSheet,bpm,title:`Synthetic guide ${i}`,events:[
+      {track:'kick',step:0,velocity:.8},{track:'snare',step:snare,velocity:.9},
+      {track:'hat',step:10,velocity:.51},{track:'snare',step:16+snare,velocity:.79}
+    ]}
+  }));
+  const candidates=roots.flatMap(root=>composerDirections.map(({id})=>composeFromRoot(root,{direction:id,seed:'shared seed',instruments:enabled})));
+  assert.equal(candidates.length,9);
+  const masks=new Set();
+  for(const p of candidates){
+    assert.ok(p.qa.approved,p.qa.issues.join(' '));
+    assert.deepEqual(p.checkedInstruments,enabled);
+    assert.equal(p.harmony.key.tonic,roots.find(x=>x.id===p.root.id).tonic);
+    assert.deepEqual(approveArrangement(p),p.qa);
+    const midi=p.tracks.flatMap(t=>t.notes.slice(0,32).flatMap((n,i)=>t.steps[i]>0?[`${t.id}:${i}:${n}`]:[]));
+    masks.add(midi.join('|'));
+  }
+  assert.equal(masks.size,9);
+  for(let i=0;i<3;i++) {
+    const siblings=candidates.slice(i*3,i*3+3);
+    assert.equal(new Set(siblings.map(t=>t.sections.map(s=>s.bars).join())).size,3);
+    assert.equal(new Set(siblings.map(t=>t.harmony.key.mode)).size,3);
+    assert.equal(new Set(siblings.map(t=>t.tracks.find(t=>t.id==='hat').steps.map(Boolean).join())).size,3);
+  }
+});
+test('selected-only tracks produce synth calls, including a pedal-tone pad and piano-only re-root',()=>{
+  const root={type:'sheet',tonic:6,data:sparseSheet};
+  const p=composeFromRoot(root,{instruments:['piano','pluck','pad'],direction:'cinematic',seed:'same'});
+  assert.deepEqual(p.tracks.map(t=>t.id),['piano','pluck','pad']);
+  assert.equal(p.qa.approved,true);
+  const realPitches=track=>{
+    const ctx=fakeContext(), touched=[], osc=ctx.createOscillator;
+    ctx.createOscillator=()=>{const node=osc();node.frequency.setValueAtTime=hz=>touched.push(hz);return node;};
+    const hook=p.sections.find(s=>s.name==='Hook 1').startBar;
+    schedulePattern(ctx,{...p,tracks:[track]},{at:0,startBar:hook,endBar:hook+2}).stop();
+    return touched;
+  };
+  for(const row of p.tracks)assert.ok(realPitches(row).filter(Boolean).length>3);
+  const solo=composeFromRoot(root,{instruments:['piano'],direction:'melodic',seed:'same'});
+  assert.deepEqual(solo.tracks.map(t=>t.id),['piano']);
+  assert.equal(solo.qa.approved,true);
+  const reroot=composeFromRoot({type:'pattern',id:'my piano',data:solo},{instruments:['pad'],direction:'pocket'});
+  assert.equal(reroot.root.features.rhythmFromMelody,true);
+  assert.deepEqual(reroot.tracks.map(t=>t.id),['pad']);
+  assert.equal(reroot.qa.approved,true);
+  assert.throws(()=>composeFromRoot(root,{instruments:[]}),/Select at least one instrument/);
+});
+test('quality pass checks wrong notes and prevents accidental overlapping lead voices',()=>{
+  const p=composeFromRoot(sparseSheet,{direction:'melodic',instruments:['sax','guitar','pluck','pad','piano']});
+  assert.equal(p.qa.approved,true);
+  const [first,second]=p.tracks.filter(t=>['sax','pluck'].includes(t.id));
+  const index=first.steps.findIndex(Boolean);
+  const offKey=Array.from({length:12},(_,i)=>i).find(i=>!p.harmony.key.allowed.includes(i));
+  second.notes[index]=offKey+72;second.steps[index]=.8;second.roles[index]='lead';
+  const qa=approveArrangement(p);
+  assert.equal(qa.approved,false);
+  assert.ok(!qa.checks.find(x=>x.id==='shared-key').pass);
+  assert.ok(!qa.checks.find(x=>x.id==='melody-space').pass);
+});
+test('removing a channel does not change the main percussion recipe or leave a muted placeholder',()=>{
+  const opts={direction:'pocket',seed:'same'};
+  const band=composeFromRoot(sparseSheet,{...opts,instruments:['kick','snare','piano','pad']});
+  const smaller=composeFromRoot(sparseSheet,{...opts,instruments:['kick','snare','pad']});
+  assert.equal(smaller.tracks.some(t=>t.id==='piano'),false);
+  assert.deepEqual(band.tracks.find(t=>t.id==='kick'),smaller.tracks.find(t=>t.id==='kick'));
+  assert.deepEqual(band.tracks.find(t=>t.id==='snare'),smaller.tracks.find(t=>t.id==='snare'));
+  assert.equal(smaller.qa.approved,true);
+});

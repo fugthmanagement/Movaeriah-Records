@@ -68,9 +68,9 @@
 </div>
 </section>
 <section id="generator" hidden>
-<div class="heading"><div><h1>Generator</h1><p>Make a backing loop and write timed cues for the person recording over it.</p></div></div>
+<div class="heading"><div><h1>Generator</h1><p>Load a Focus Nine arrangement and write timed cues for the person recording over it.</p></div></div>
 <div class="panel padded">
-<div class="filters"><label>Genre<select id="generateGenre"></select></label><label>BPM<input id="bpm" type="number" min="50" max="200" value="96"></label><label>Bars<select id="bars"><option>2</option><option selected>4</option><option>8</option></select></label><button class="button primary" data-action="generate">Generate loop</button></div>
+<div class="filters"><label>Focus Nine beat<select id="generateGenre"></select></label><button class="button primary" data-action="generate">Add arranged beat</button><a class="button" href="./genesis.html#composer">Arrange in Genesis ↗</a></div>
 <div class="filters"><label>Time (seconds)<input id="cueTime" type="number" min="0" step=".1" value="0"></label><label>Cue<input id="cueText" maxlength="250" placeholder="Enter hook"></label><button class="button" data-action="cue">Add cue</button></div>
 <div id="cues"></div><div class="row"><button class="button" data-action="package">Export shareable session</button><label class="button">Open session file<input type="file" id="sessionFile" accept=".movaeriah,.json" hidden></label></div>
 </div>

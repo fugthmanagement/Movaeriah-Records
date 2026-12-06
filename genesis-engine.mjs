@@ -1,7 +1,7 @@
 import { blueprintFamilies, drumBlueprints, generateDrumBlueprint, generateFromRhythmSheet, readRhythmSheet, rhythmFingerprint, rhythmSheetFromAnalysis, RHYTHM_SHEET_FORMAT, RHYTHM_SHEET_VERSION } from './rhythm-blueprints.mjs';
 export { blueprintFamilies, drumBlueprints, generateDrumBlueprint, generateFromRhythmSheet, readRhythmSheet, rhythmFingerprint, rhythmSheetFromAnalysis, RHYTHM_SHEET_FORMAT, RHYTHM_SHEET_VERSION };
-import { composeFromRoot, describeRoot, rootComposerStyles } from './root-composer.mjs';
-export { composeFromRoot, describeRoot, rootComposerStyles };
+import { composeFromRoot, describeRoot, rootComposerStyles, approveArrangement, composerDirections, composerInstruments } from './root-composer.mjs';
+export { composeFromRoot, describeRoot, rootComposerStyles, approveArrangement, composerDirections, composerInstruments };
 
 export const genres = [
   {id:'hiphop',label:'Hip-Hop / Trap',bpm:142},
@@ -426,7 +426,7 @@ export function retryPattern(previous,options={}) {
   }
   return {...next,retryCount:(previous.retryCount||0)+1};
 }
-const pitchedRows=new Set(['bass','keys','sax','guitar']);
+const pitchedRows=new Set(['bass','keys','piano','pluck','pad','sax','guitar']);
 function sourceStep(row,index) {
   return row?.mute?0:clamp(finite(row?.steps?.[index],0)*clamp(finite(row?.volume??1,1),0,1),0,1);
 }
@@ -434,7 +434,7 @@ export function extractPatternFeatures(pattern) {
   const {bpm,bars}=checkPattern(pattern);
   const rhythms={}, contours={}, profiles={};
   for(const track of pattern.tracks) {
-    if(!track || !Array.isArray(track.steps) || !instruments.some(x=>x.id===track.id)) continue;
+    if(!track || !Array.isArray(track.steps) || !instruments.some(x=>x.id===track.id)&&!composerInstruments.some(x=>x.id===track.id)) continue;
     const quality=Array(bars).fill(0);
     const hits=Array(16).fill(0), energy=Array(16).fill(0);
     const phrases=[];
@@ -485,7 +485,8 @@ export function blendPatterns(patterns,{seed='genesis-blend',bpm,targetSeconds=1
   const valid=features.length;
   bpm=Math.round(clamp(finite(bpm ?? features.reduce((sum,p)=>sum+p.bpm,0)/valid,first.bpm),55,200));
   const bars=timeBars(bpm,targetSeconds);
-  const tracks=emptyTracks(bars);
+  const extraRoles=composerInstruments.filter(i=>['piano','pluck','pad'].includes(i.id)&&patterns.some(p=>p.tracks.some(t=>t.id===i.id)));
+  const tracks=emptyTracks(bars,[...instruments,...extraRoles]);
   const rng=randomFrom(seed), phase=Math.floor(rng()*valid);
   if(!validVariant(blendVariant)||blendVariant===previous?.blendVariant) blendVariant=normalizeChoice({variant:previous?.blendVariant},'blend',seed,preferences);
   const sections=sectionLayout(bars).map(x=>({...x,sources:[],
@@ -494,8 +495,8 @@ export function blendPatterns(patterns,{seed='genesis-blend',bpm,targetSeconds=1
   }));
   const sourceFeatures=features.map((f,index)=>({index,genre:f.genre,bpm:f.bpm,tracks:f.featured,notes:f.melodic,drumHits:0,melodyHits:0}));
   const profile=profileFor(Object.hasOwn(grooves,first.genre)?first.genre:'hiphop',seed);
-  profile.lead=['guitar','sax'].find(id=>features.some(f=>f.melodic.includes(id)))??'keys';
-  const minorByBar=[], preferredMelody=features.map((f,index)=>({index,rank:f.melodic.some(x=>x==='sax'||x==='guitar')?2:f.melodic.length?1:0}));
+  profile.lead=['guitar','sax','pluck','piano','pad'].find(id=>features.some(f=>f.melodic.includes(id)))??'keys';
+  const minorByBar=[], preferredMelody=features.map((f,index)=>({index,rank:f.melodic.some(x=>x==='sax'||x==='guitar'||x==='pluck')?2:f.melodic.length?1:0}));
   const restarts=[];
   const allRhythms=Object.fromEntries(instruments.map(({id})=>[id,Array.from({length:16},(_,step)=>{
     const probabilities=features.map(f=>rhythmFrom(f,id,step));
@@ -548,7 +549,7 @@ export function blendPatterns(patterns,{seed='genesis-blend',bpm,targetSeconds=1
       }
       // One tonal center per bar. Source contours retain interval shapes,
       // articulation, chords and instrument character on the new root.
-      const candidates=features[melody].contours[id]?.length ? [melody] : (id==='bass'||id==='keys')
+      const candidates=features[melody].contours[id]?.length ? [melody] : (id==='bass'||id==='keys'||id==='piano'||id==='pad')
         ? [drum,...sectionIds].filter(i=>features[i].contours[id]?.length) : [];
       if(!candidates.length) continue;
       const donor=candidates[0], f=features[donor], variants=f.contours[id];
@@ -563,7 +564,7 @@ export function blendPatterns(patterns,{seed='genesis-blend',bpm,targetSeconds=1
         const i=b&&point.step%4!==0?(point.step+1)%16:point.step;
         const to=offset+i;
         let level=sectionDynamics(id,section.name,local,section.bars,i,point.level*.91);
-        if((id==='guitar'||id==='sax') && point.level>0) level=Math.max(level,point.level*(section.name==='Intro'?.56:.69));
+        if((id==='guitar'||id==='sax'||id==='pluck') && point.level>0) level=Math.max(level,point.level*(section.name==='Intro'?.56:.69));
         if(!level) continue;
         const defaultNote=id==='bass'?profile.tonic:profile.tonic+12;
         const note=Number.isFinite(point.midi)?shiftPitch(point.midi,shift):defaultNote;
@@ -789,8 +790,9 @@ const drumVoicings={
   heavy:{kick:44,snare:159,hz:1280,tail:.24,hat:6400},
   bright:{kick:49,snare:222,hz:2160,tail:.15,hat:7400}
 };
-function playHit(ctx,dest,id,at,v,n,minor,sources,{style,slide=0,roll=0,step=.104,chord,kit}={}) {
+function playHit(ctx,dest,id,at,v,n,minor,sources,{style,slide=0,roll=0,step=.104,chord,kit,gate}={}) {
   const voice=drumVoicings[kit]??{};
+  const held=(base,offset=0)=>Number.isFinite(gate)&&gate>0?Math.max(.023,Math.min(base,gate-offset)):base;
   switch(id){
     case 'kick': oscillator(ctx,dest,at,{hz:kit?150:145,end:voice.kick??46,level:v*.58,decay:.30},sources); break;
     case 'snare': {
@@ -831,11 +833,38 @@ function playHit(ctx,dest,id,at,v,n,minor,sources,{style,slide=0,roll=0,step=.10
       } else for(const interval of [0,minor?3:4,7]) oscillator(ctx,dest,at,{type:'triangle',hz:frequency((n??48)+interval),level:v*.055,attack:.02,decay:.44},sources);
       break;
     }
+    case 'piano': {
+      const notes=Array.isArray(chord)&&chord.length?chord.filter(Number.isFinite).slice(0,5):[n??60];
+      for(const [i,pitch] of notes.entries()){
+        const hz=frequency(clamp(pitch,24,96)), spread=i*.010;
+        oscillator(ctx,dest,at+spread,{type:'triangle',hz,level:v*.095,attack:.009,decay:held(.54,spread)},sources);
+        oscillator(ctx,dest,at+spread,{hz:hz*2.003,level:v*.031,attack:.004,decay:held(.23,spread)},sources);
+        oscillator(ctx,dest,at+spread,{hz:hz*3.001,level:v*.014,attack:.006,decay:held(.14,spread)},sources);
+      }
+      break;
+    }
+    case 'pluck': {
+      const hz=frequency(n??72);
+      oscillator(ctx,dest,at,{type:'triangle',hz,level:v*.12,attack:.004,decay:held(.32)},sources);
+      oscillator(ctx,dest,at,{hz:hz*2.007,level:v*.046,attack:.004,decay:held(.17)},sources);
+      oscillator(ctx,dest,at+.009,{hz:hz*3.01,level:v*.025,attack:.005,decay:held(.091,.009)},sources);
+      break;
+    }
+    case 'pad': {
+      const notes=Array.isArray(chord)&&chord.length?chord.filter(Number.isFinite).slice(0,5):[n??60];
+      for(const pitch of notes){
+        const hz=frequency(clamp(pitch,24,96));
+        oscillator(ctx,dest,at,{type:'triangle',hz:hz*.997,level:v*.056,attack:Math.min(.104,held(.66)*.32),decay:held(.66)},sources);
+        oscillator(ctx,dest,at+.013,{type:'triangle',hz:hz*1.003,level:v*.054,attack:Math.min(.118,held(.67,.013)*.32),decay:held(.67,.013)},sources);
+        oscillator(ctx,dest,at+.018,{hz:hz*2,level:v*.020,attack:Math.min(.13,held(.48,.018)*.32),decay:held(.48,.018)},sources);
+      }
+      break;
+    }
     case 'guitar':
-      oscillator(ctx,dest,at,{type:'triangle',hz:frequency(n??55),level:v*.10,decay:.22},sources);
-      oscillator(ctx,dest,at,{type:'sine',hz:2*frequency(n??55),level:v*.045,decay:.12},sources);break;
+      oscillator(ctx,dest,at,{type:'triangle',hz:frequency(n??55),level:v*.10,decay:held(.22)},sources);
+      oscillator(ctx,dest,at,{type:'sine',hz:2*frequency(n??55),level:v*.045,decay:held(.12)},sources);break;
     case 'sax':
-      for(const [harmonic,level] of [[1,.08],[2,.034],[3,.023],[5,.010]]) oscillator(ctx,dest,at,{hz:frequency(n??60)*harmonic,level:v*level,attack:.034,decay:.27},sources);break;
+      for(const [harmonic,level] of [[1,.08],[2,.034],[3,.023],[5,.010]]) oscillator(ctx,dest,at,{hz:frequency(n??60)*harmonic,level:v*level,attack:Math.min(.034,held(.27)*.31),decay:held(.27)},sources);break;
   }
 }
 function checkPattern(pattern){
@@ -896,7 +925,7 @@ export function schedulePattern(ctx, pattern, {at=ctx.currentTime+.035,destinati
           track.id==='hat' ? (style==='drill' && [7,15].includes(local) ? (bar%2 ? 2 : 1) : style==='bounce' && [6,15].includes(local) ? 2 : 0) : 0;
         const slide=track.id==='bass' ? (Number.isFinite(track.slides?.[next])?clamp(track.slides[next],-12,12):
           style==='drill' && local===14 ? (bar%2?7:-5) : style==='bounce' && local===13 ? -7 : 0) : 0;
-        playHit(ctx,group,track.id,Math.max(ctx.currentTime,when),velocity,note,Boolean(minor),sources,{style,roll,slide,step,chord:track.chords?.[next],kit:track.kits?.[next]??pattern.kit});
+        playHit(ctx,group,track.id,Math.max(ctx.currentTime,when),velocity,note,Boolean(minor),sources,{style,roll,slide,step,chord:track.chords?.[next],kit:track.kits?.[next]??pattern.kit,gate:track.gates?.[next]});
       }
     }
   };
@@ -942,4 +971,4 @@ export async function renderPattern(pattern, {sampleRate=44100,channels=2}={}) {
   }
   return output;
 }
-export const genesisTools=Object.freeze({generatePattern,generateArrangement,blendPatterns,extractPatternFeatures,retryPattern,patternDuration,analyzeAudio,resynthesizePercussion,updatePreference,schedulePattern,renderPattern,generateDrumBlueprint,generateFromRhythmSheet,readRhythmSheet,rhythmFingerprint,rhythmSheetFromAnalysis,composeFromRoot,describeRoot});
+export const genesisTools=Object.freeze({generatePattern,generateArrangement,blendPatterns,extractPatternFeatures,retryPattern,patternDuration,analyzeAudio,resynthesizePercussion,updatePreference,schedulePattern,renderPattern,generateDrumBlueprint,generateFromRhythmSheet,readRhythmSheet,rhythmFingerprint,rhythmSheetFromAnalysis,composeFromRoot,describeRoot,approveArrangement});

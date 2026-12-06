@@ -1,17 +1,15 @@
 import { createLoop, genres, instruments, note, scheduleTrack, wave } from './audio.js';
+import {focusCatalog,playFocusPreset} from './focused-catalog.mjs';
+import {renderPattern,schedulePattern} from './genesis-engine.mjs';
 import { bindResetForm, connectAccount } from './account.js';
 import { configureCloudStore, readWorkspace, writeWorkspace, encodeBlob, decodeBlob } from './storage.js';
 
 const $ = id => document.getElementById(id);
 const sections = [...document.querySelectorAll('section')];
 const defaults = () => ({ title:'Untitled session', profile:'', tracks:[], cues:[], favorites:[], catalog:[] });
-const stock = [
-  ['Midnight Avenue','Hip-hop',88,'Beat'], ['Velvet Room','R&B',92,'Beat'],
-  ['Palm Circuit','Afrobeats',108,'Beat'], ['Port-au-Prince Glow','Kompa',102,'Beat'],
-  ['After Hours','House',124,'Beat'], ['Rain on Tape','Lo-fi',76,'Beat'],
-  ['Glass Keys','R&B',92,'Melody'], ['Coastline Plucks','Kompa',102,'Melody'],
-  ['Air Choir','R&B',92,'Vocal-style'], ['Distant Harmony','Lo-fi',76,'Vocal-style']
-].map(([name, genre, bpm, kind], seed) => ({ id:'stock-' + seed, name, genre, bpm, kind, seed, bars:4 }));
+const focusGenre={drill:'Chicago Drill',trap:'Trap Rap',fusion:'Chicago × Trap'};
+const stock=focusCatalog.map(preset=>({id:'focus-stock:'+preset.id,name:preset.title,genre:focusGenre[preset.style],bpm:preset.bpm,kind:'Beat',preset}));
+const studioGenres=[...new Set([...Object.values(focusGenre),...genres])];
 const timeText = value => {
   const tenths = Math.floor(Math.max(0, value) * 10);
   return [Math.floor(tenths / 600), Math.floor(tenths / 10) % 60]
@@ -170,10 +168,11 @@ async function audioFor(blob, ctx) {
 }
 function soundBuffer(sound, ctx) {
   if (sound.blob) return audioFor(sound.blob, ctx);
-  if (!buffers.has(sound.id)) buffers.set(sound.id, createLoop(sound).catch(error => {
-    buffers.delete(sound.id);
-    throw error;
-  }));
+  if(!buffers.has(sound.id)){
+    if(buffers.size>=2)buffers.delete(buffers.keys().next().value);
+    const task=sound.preset ? renderPattern(playFocusPreset(sound.preset)) : createLoop(sound);
+    buffers.set(sound.id,task.catch(error=>{buffers.delete(sound.id);throw error;}));
+  }
   return buffers.get(sound.id);
 }
 async function previewSound(sound) {
@@ -186,6 +185,17 @@ async function previewSound(sound) {
   }
   stopPlayback();
   const ctx = await context();
+  requireIdle();
+  if (playback) return;
+  if(sound.preset){
+    stopPreview();
+    const generated=schedulePattern(ctx,playFocusPreset(sound.preset));
+    const handle={soundId:sound.id,stop:()=>{clearTimeout(timer);generated.stop();}};
+    const timer=setTimeout(()=>{if(preview===handle){preview=null;document.querySelector('[data-action=preview]').textContent='▶ Preview';}},(generated.duration+.6)*1000);
+    preview=handle;
+    document.querySelector('[data-action=preview]').textContent='■ Stop preview';
+    return;
+  }
   const buffer = await soundBuffer(sound, ctx);
   requireIdle();
   if (playback) return;
@@ -214,6 +224,7 @@ async function addSound(sound) {
   requireIdle();
   if (!sound) throw Error('Choose a sound first.');
   const ctx = await context();
+  if(sound.preset)notice('Rendering '+sound.name+' for Studio…');
   const buffer = await soundBuffer(sound, ctx);
   requireIdle();
   addTrack(sound.name, sound.kind, sound.blob || wave(buffer), buffer.duration);
@@ -572,12 +583,8 @@ const actions = {
   mix:exportMix,
   package:exportSession,
   generate:async () => {
-    const genre = $('generateGenre').value;
-    const bpm = Number($('bpm').value);
-    const bars = Number($('bars').value);
-    if (!Number.isInteger(bpm) || bpm < 50 || bpm > 200) throw Error('Enter a whole-number tempo from 50 to 200 BPM.');
-    await addSound({ id:crypto.randomUUID(), name:genre + ' loop · ' + bpm + ' BPM', genre, bpm, bars,
-      kind:'Beat', seed:crypto.getRandomValues(new Uint32Array(1))[0] % 100000 });
+    const sound=stock.find(item=>item.id===$('generateGenre').value);
+    await addSound(sound);
   },
   cue:() => {
     const time = Number($('cueTime').value);
@@ -703,8 +710,9 @@ $('createAccount').onclick = () => {
   });
 };
 window.addEventListener('hashchange', route);
-$('genre').append(option('All genres', ''), ...genres.map(genre => option(genre)));
-for (const id of ['generateGenre','catalogGenre']) $(id).append(...genres.map(genre => option(genre)));
+$('genre').append(option('All genres', ''), ...studioGenres.map(genre => option(genre)));
+$('catalogGenre').append(...studioGenres.map(genre=>option(genre)));
+$('generateGenre').append(...stock.map(sound=>option(sound.name,sound.id)));
 $('instrument').append(...Object.keys(instruments).map(name => option(name)));
 
 function tick() {
