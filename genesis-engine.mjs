@@ -1,3 +1,6 @@
+import { blueprintFamilies, drumBlueprints, generateDrumBlueprint, generateFromRhythmSheet, readRhythmSheet, rhythmFingerprint, RHYTHM_SHEET_FORMAT, RHYTHM_SHEET_VERSION } from './rhythm-blueprints.mjs';
+export { blueprintFamilies, drumBlueprints, generateDrumBlueprint, generateFromRhythmSheet, readRhythmSheet, rhythmFingerprint, RHYTHM_SHEET_FORMAT, RHYTHM_SHEET_VERSION };
+
 export const genres = [
   {id:'hiphop',label:'Hip-Hop / Trap',bpm:142},
   {id:'drill',label:'Chicago Drill',bpm:144},
@@ -37,9 +40,10 @@ const grooves = {
 const variants = ['pocket','busy','sparse','fills'];
 function validVariant(x) { return variants.includes(x); }
 export function updatePreference(preferences, pattern, reward) {
-  const action=pattern?.variant==='blend'?pattern.blendVariant:pattern?.variant;
-  const key=pattern?.variant==='blend'?'blend':pattern?.genre;
-  if (!(key==='blend'||Object.hasOwn(grooves,key)) || !validVariant(action)) return {...preferences};
+  const blueprint=pattern?.variant==='drum-blueprint' && drumBlueprints.some(b=>b.id===pattern.blueprintId);
+  const action=blueprint?pattern.blueprintId:pattern?.variant==='blend'?pattern.blendVariant:pattern?.variant;
+  const key=blueprint?'Drum blueprints':pattern?.variant==='blend'?'blend':pattern?.genre;
+  if (!blueprint && (!(key==='blend'||Object.hasOwn(grooves,key)) || !validVariant(action))) return {...preferences};
   const state = {...(preferences?.[key] || {})};
   const current = clamp(finite(state[action],0),-1,1);
   // Every rating ends the state: Q(s,a) <- Q(s,a) + alpha * (reward - Q(s,a)).
@@ -771,15 +775,34 @@ function noise(ctx,dest,at,{type='highpass',hz=1500,level,decay=.12},sources) {
   src.connect(filter).connect(gain).connect(dest);
   src.start(at);src.stop(at+decay+.01);sources.add(src); src.onended=()=>sources.delete(src);
 }
-function playHit(ctx,dest,id,at,v,n,minor,sources,{style,slide=0,roll=0,step=.104,chord}={}) {
+const drumVoicings={
+  dusty:{kick:43,snare:163,hz:1260,tail:.12,hat:6100},
+  dry:{kick:49,snare:189,hz:1670,tail:.10,hat:6900},
+  tight:{kick:46,snare:215,hz:1680,tail:.09,hat:7300},
+  snap:{kick:51,snare:222,hz:1980,tail:.13,hat:7200},
+  room:{kick:45,snare:179,hz:1400,tail:.24,hat:6300},
+  soft:{kick:42,snare:162,hz:1740,tail:.11,hat:5800},
+  grain:{kick:48,snare:203,hz:1730,tail:.14,hat:6150},
+  brush:{kick:54,snare:205,hz:1250,tail:.19,hat:5850},
+  heavy:{kick:44,snare:159,hz:1280,tail:.24,hat:6400},
+  bright:{kick:49,snare:222,hz:2160,tail:.15,hat:7400}
+};
+function playHit(ctx,dest,id,at,v,n,minor,sources,{style,slide=0,roll=0,step=.104,chord,kit}={}) {
+  const voice=drumVoicings[kit]??{};
   switch(id){
-    case 'kick': oscillator(ctx,dest,at,{hz:145,end:46,level:v*.58,decay:.30},sources); break;
-    case 'snare':
-      noise(ctx,dest,at,{hz:1500,level:v*.27,decay:.15},sources);
-      oscillator(ctx,dest,at,{type:'triangle',hz:191,end:112,level:v*.12,decay:.11},sources);break;
+    case 'kick': oscillator(ctx,dest,at,{hz:kit?150:145,end:voice.kick??46,level:v*.58,decay:.30},sources); break;
+    case 'snare': {
+      const sn=voice.snare??191;
+      for(let hit=0;hit<=roll;hit++){
+        const when=at+step*hit/(roll+1), level=hit===0?v:v*(.64+hit*.06);
+        noise(ctx,dest,when,{hz:voice.hz??1500,level:level*.29,decay:hit===0?(voice.tail??.15):.07},sources);
+        oscillator(ctx,dest,when,{type:'triangle',hz:sn,end:sn*.59,level:level*.14,decay:hit===0?.11:.055},sources);
+      }
+      break;
+    }
     case 'clap': for(const offset of [0,.012,.024]) noise(ctx,dest,at+offset,{type:'bandpass',hz:2050,level:v*.16,decay:offset?.10:.042},sources);break;
     case 'hat':
-      noise(ctx,dest,at,{hz:6700,level:v*.13,decay:.05},sources);
+      noise(ctx,dest,at,{hz:voice.hat??6700,level:v*.13,decay:.05},sources);
       for(let i=1;i<=roll;i++) noise(ctx,dest,at+step*i/(roll+1),{hz:7000,level:v*.09/(1+i*.22),decay:.032},sources);
       break;
     case 'openhat': noise(ctx,dest,at,{hz:5800,level:v*.12,decay:.29},sources);break;
@@ -828,6 +851,27 @@ export function schedulePattern(ctx, pattern, {at=ctx.currentTime+.035,destinati
   const tracks=pattern.tracks.slice(0,24).filter(track=>track && !track.mute && Array.isArray(track.steps));
   let timer, stopped=false, next=startBar*16;
   const initial=next;
+  // Stops are part of the arrangement. Gate existing tails as well as new
+  // hits so a short cut sounds like a stop, including when seeking into it.
+  const stops=(Array.isArray(pattern.stops)?pattern.stops:[]).filter(x=>Number.isInteger(x?.startStep)&&Number.isInteger(x?.steps)&&x.steps>0&&x.startStep<lastIndex&&x.startStep+x.steps>initial)
+    .map(x=>({from:Math.max(initial,x.startStep),to:Math.min(lastIndex,x.startStep+x.steps)}))
+    .sort((a,b)=>a.from-b.from);
+  const boundaries=[];
+  for(const cut of stops){
+    const prior=boundaries.at(-1);
+    if(prior && cut.from<=prior.to)prior.to=Math.max(prior.to,cut.to);
+    else boundaries.push(cut);
+  }
+  for(const {from,to} of boundaries){
+    const begins=at+(from-initial)*step, ends=at+(to-initial)*step;
+    if(from===initial)group.gain.setValueAtTime(0,begins);
+    else if(typeof group.gain.linearRampToValueAtTime==='function'){
+      group.gain.setValueAtTime(.80,Math.max(at,begins-.007));
+      group.gain.linearRampToValueAtTime(0,begins);
+    }else group.gain.setValueAtTime(0,begins);
+    if(to<lastIndex)group.gain.setValueAtTime(.80,ends);
+  }
+  let cutIndex=0;
   // Live playback only keeps nearby Web Audio nodes active; offline rendering feeds one short chunk.
   const realtime=lookahead ?? (endBar-startBar>8 && typeof ctx.startRendering!=='function');
   const scheduleUntil=limit=>{
@@ -837,15 +881,19 @@ export function schedulePattern(ctx, pattern, {at=ctx.currentTime+.035,destinati
       const when=at+(next-initial)*step+offset;
       if(when>limit) break;
       if(realtime && when<ctx.currentTime-.025) continue; // avoid a burst if a tab was suspended.
+      while(cutIndex<boundaries.length && boundaries[cutIndex].to<=next)cutIndex++;
+      if(boundaries[cutIndex] && boundaries[cutIndex].from<=next && next<boundaries[cutIndex].to)continue;
       for(const track of tracks) {
         const velocity=clamp(finite(track.steps[next],0),0,1)*clamp(finite(track.volume??1,1),0,1);
         if(velocity<=0) continue;
         const n=track.notes?.[next], note=Number.isFinite(n)?clamp(n,24,96):undefined;
         const minor=Array.isArray(pattern.minorByBar)?pattern.minorByBar[Math.floor(next/16)]:pattern.minor;
         const local=next%16, bar=Math.floor(next/16), style=track.styles?.[next] ?? pattern.genre;
-        const roll=track.id==='hat' ? (style==='drill' && [7,15].includes(local) ? (bar%2 ? 2 : 1) : style==='bounce' && [6,15].includes(local) ? 2 : 0) : 0;
+        const explicitRoll=track.rolls?.[next];
+        const roll=Number.isFinite(explicitRoll)?Math.round(clamp(explicitRoll,0,4)):pattern.literalRhythm?0:
+          track.id==='hat' ? (style==='drill' && [7,15].includes(local) ? (bar%2 ? 2 : 1) : style==='bounce' && [6,15].includes(local) ? 2 : 0) : 0;
         const slide=track.id==='bass' ? (style==='drill' && local===14 ? (bar%2?7:-5) : style==='bounce' && local===13 ? -7 : 0) : 0;
-        playHit(ctx,group,track.id,Math.max(ctx.currentTime,when),velocity,note,Boolean(minor),sources,{style,roll,slide,step,chord:track.chords?.[next]});
+        playHit(ctx,group,track.id,Math.max(ctx.currentTime,when),velocity,note,Boolean(minor),sources,{style,roll,slide,step,chord:track.chords?.[next],kit:track.kits?.[next]??pattern.kit});
       }
     }
   };
@@ -891,4 +939,4 @@ export async function renderPattern(pattern, {sampleRate=44100,channels=2}={}) {
   }
   return output;
 }
-export const genesisTools=Object.freeze({generatePattern,generateArrangement,blendPatterns,extractPatternFeatures,retryPattern,patternDuration,analyzeAudio,resynthesizePercussion,updatePreference,schedulePattern,renderPattern});
+export const genesisTools=Object.freeze({generatePattern,generateArrangement,blendPatterns,extractPatternFeatures,retryPattern,patternDuration,analyzeAudio,resynthesizePercussion,updatePreference,schedulePattern,renderPattern,generateDrumBlueprint,generateFromRhythmSheet,readRhythmSheet,rhythmFingerprint});

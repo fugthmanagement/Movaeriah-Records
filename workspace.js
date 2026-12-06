@@ -110,11 +110,26 @@ function decorate(item, kind) {
   }
   return card;
 }
+function renderAccess() {
+  $('roleLabel').textContent = user.admin ? 'Preview workspace as' : 'Work focus';
+  $('roleHelp').textContent = user.admin
+    ? 'Admin is your default. Previewing another view doesn’t change your permissions.'
+    : role === 'Management'
+      ? 'Management is a work focus, not an Admin role. A label owner must approve access separately.'
+      : 'Your work focus changes this view, not your access.';
+  $('accessSummary').textContent = user.admin
+    ? 'Account access: Label admin'
+    : user.producer
+      ? 'Account access: Approved producer'
+      : 'Account access: Standard account. No label admin access is assigned.';
+}
 async function draw() {
   const view = ++drawing;
   resetLists();
   if (!user) return;
   const current = user;
+  renderAccess();
+  $('queueUnavailable').hidden = productionQueueEnabled;
   const artistView = ['Artist','Songwriter','Composer'].includes(role);
   $('upload').hidden = !artistView;
   $('mine').hidden = role === 'Admin';
@@ -123,7 +138,6 @@ async function draw() {
   if ($('adminGenesis')) $('adminGenesis').hidden = !current.admin;
   if (!productionQueueEnabled) {
     for (const id of ['upload','mine','producer','adminDesk']) $(id).hidden = true;
-    status('Production audio uploads are off until the label verifies its Firebase access rules.');
     return;
   }
   const {collection, query, where, limit, getDocs} = sdk.firestoreSdk;
@@ -150,10 +164,13 @@ async function draw() {
 }
 async function changeAccount(account) {
   const priorUid = user?.uid;
+  const priorAdmin = user?.admin;
+  const priorRole = role;
   if (priorUid && account?.uid !== priorUid) {
     $('changePasswordForm').reset();
     $('changePasswordStatus').textContent = '';
     $('passwordSettings').open = false;
+    $('accessRefreshStatus').textContent = '';
   }
   if (account) {
     $('resetPasswordForm').reset();
@@ -168,23 +185,20 @@ async function changeAccount(account) {
   if (!account) { status('Sign in to open your production workspace.'); return; }
   const token = await authSdk.getAuth().currentUser?.getIdTokenResult();
   if (rev !== generation) return;
-  user = {...account,producer:token?.claims.producer === true};
+  user = {...account,admin:token?.claims.admin === true,producer:token?.claims.producer === true};
   focus = '';
   try {
     const settings = await sdk.firestoreSdk.getDoc(profile(account.uid));
     if (rev !== generation) return;
     focus = settings.data()?.focus || '';
   } catch (e) { if (rev !== generation) return; status(failure(e)); }
-  const allowed = account.admin ? ['Admin',...roles] : ['',...roles];
-  role = account.admin ? 'Admin' : focus;
+  const allowed = user.admin ? ['Admin',...roles] : ['',...roles];
+  role = user.admin ? (priorUid === user.uid && priorAdmin && allowed.includes(priorRole) ? priorRole : 'Admin') : focus;
   fillRoles($('role'),allowed,role);
-  $('who').textContent = account.email + (account.admin ? ' · Label admin' : '');
-  $('roleHelp').textContent = account.admin
-    ? 'Admin is your default. Previewing another view doesn’t change your permissions.'
-    : 'Choose your work focus. It never grants admin or producer access.';
+  $('who').textContent = account.email + (user.admin ? ' · Label admin' : '');
   $('member').hidden = false;
   if (globalThis.location?.hash === '#passwordSettings') $('passwordSettings').open = true;
-  if (focus || account.admin) status('Signed in. Production submissions aren’t public.');
+  if (focus || user.admin) status('Signed in.');
   else status('Choose your focus to start.');
   await draw();
 }
@@ -197,6 +211,29 @@ $('role').onchange = async event => {
   }
   role = choice;
   await draw();
+};
+$('refreshAccess').onclick = async event => {
+  const button = event.currentTarget;
+  const auth = authSdk?.getAuth();
+  const session = auth?.currentUser;
+  if (button.disabled || !session || session.uid !== user?.uid) return;
+  const report = message => {
+    if (auth.currentUser?.uid === session.uid) $('accessRefreshStatus').textContent = message;
+  };
+  button.disabled = true;
+  report('Checking account access…');
+  try {
+    const token = await session.getIdTokenResult(true);
+    if (auth.currentUser?.uid !== session.uid) return;
+    await changeAccount({uid:session.uid,email:session.email || ''});
+    report(token.claims.admin === true
+      ? 'Account refreshed. Label admin access verified.'
+      : 'Account refreshed. Label admin access has not been assigned.');
+  } catch {
+    report('Could not refresh account access. Sign out and back in to retry.');
+  } finally {
+    button.disabled = false;
+  }
 };
 $('signout').onclick = async () => { try { await client.signOut(); } catch(e) { status(failure(e)); } };
 $('credentials').onsubmit = async event => {

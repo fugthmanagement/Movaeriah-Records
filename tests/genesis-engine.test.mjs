@@ -275,3 +275,88 @@ test('a blend retains different source fingerprints on the same bar and changes 
   const original=blendPatterns([drums],{seed:'hybrid-voice'});
   assert.notDeepEqual(out.tracks.find(x=>x.id==='guitar').steps,original.tracks.find(x=>x.id==='guitar').steps);
 });
+
+import { drumBlueprints, blueprintFamilies, generateDrumBlueprint, generateFromRhythmSheet, readRhythmSheet, rhythmFingerprint } from '../genesis-engine.mjs';
+const sparseSheet={
+  format:'movaeriah-rhythm-sheet',version:1,title:'Synthetic test only',bpm:89.25,bars:2,meter:[4,4],
+  sections:[{name:'Call',startBar:0,bars:1},{name:'Answer',startBar:1,bars:1}],
+  stops:[{startStep:12,steps:4},{startStep:28,steps:3}],
+  events:[{track:'kick',step:0,velocity:.86},{track:'snare',step:5,velocity:.72,roll:2},
+    {track:'hat',step:9,velocity:.53},{track:'kick',step:16,velocity:.69},{track:'snare',step:25,velocity:.91},
+    {track:'openHat',step:26,velocity:.57},{track:'clap',step:31,velocity:.45}]
+};
+
+test('50 public blueprints all have unique audible opening grooves, snare fills, and stops with no pitched rows',()=>{
+  assert.equal(drumBlueprints.length,50);
+  assert.equal(blueprintFamilies.length,10);
+  const masks=new Set();
+  for(const item of drumBlueprints){
+    const p=generateDrumBlueprint({id:item.id,seed:'same'});
+    assert.equal(p.blueprintId,item.id);
+    assert.equal(p.bpm,item.bpm);
+    assert.deepEqual(p.tracks.map(t=>t.id),['kick','snare','clap','hat','openhat']);
+    masks.add(p.tracks.map(t=>t.steps.slice(0,16).map(Boolean).join('')).join('/'));
+    assert.ok(p.stops.length>=2);
+    for(const {startStep,steps} of p.stops) assert.ok(p.tracks.every(t=>t.steps.slice(startStep,startStep+steps).every(x=>x===0)));
+    const snare=p.tracks.find(t=>t.id==='snare');
+    assert.ok(p.sections.some(s=>snare.steps.slice((s.startBar+s.bars-1)*16+12,(s.startBar+s.bars)*16).filter(Boolean).length>=3));
+  }
+  assert.equal(masks.size,50);
+});
+test('catalog Random switches blueprint and keeps requested tempo family',()=>{
+  const p=generateDrumBlueprint({family:'half',seed:'repeat'});
+  const q=generateDrumBlueprint({family:'half',seed:'repeat',previous:p});
+  assert.equal(p.blueprint.family,'half');
+  assert.equal(q.blueprint.family,'half');
+  assert.notEqual(p.blueprintId,q.blueprintId);
+  assert.notDeepEqual(structure(p),structure(q));
+});
+test('private sheet serializes, exact retains notes/grid/tempo/sections, and variant preserves landmarks',()=>{
+  const sheet=readRhythmSheet(JSON.stringify(sparseSheet));
+  assert.deepEqual(readRhythmSheet(JSON.stringify(sheet)),sheet);
+  const exact=generateFromRhythmSheet(sheet,{mode:'exact',bpm:166,targetSeconds:180});
+  assert.equal(exact.bpm,89.25);
+  assert.equal(exact.bars,2);
+  assert.deepEqual(exact.sections,sparseSheet.sections);
+  assert.deepEqual(exact.stops,sparseSheet.stops);
+  for(const row of exact.tracks){
+    const expected=sheet.events.filter(e=>e.track===row.id).map(e=>[e.step,e.velocity,e.roll]);
+    assert.deepEqual(row.steps.flatMap((v,i)=>v?[[i,v,row.rolls[i]]]:[]),expected);
+  }
+  assert.deepEqual(rhythmFingerprint(sheet).stopBars,[0,1]);
+  const variant=generateFromRhythmSheet(sheet,{mode:'variant',seed:'variant'});
+  assert.notDeepEqual(structure(exact),structure(variant));
+  for(const step of [5,25]) assert.ok(variant.tracks.find(t=>t.id==='snare').steps[step]>0);
+  assert.deepEqual(variant.stops,exact.stops);
+  const other=generateFromRhythmSheet(sheet,{mode:'variant',seed:'variant',previous:variant});
+  assert.notDeepEqual(structure(other),structure(variant));
+});
+test('literal replay schedules snare roll subdivisions and suppresses notes inside stops',()=>{
+  const p=generateFromRhythmSheet(sparseSheet,{mode:'exact'});
+  const snare=p.tracks.find(t=>t.id==='snare'), ctx=fakeContext();
+  snare.steps[13]=.92;
+  schedulePattern(ctx,{...p,tracks:[snare]},{at:0,startBar:0,endBar:1}).stop();
+  assert.equal(ctx.scheduled.length,6);
+  const step=15/p.bpm;
+  for(let i=0;i<3;i++) assert.ok(Math.abs(ctx.scheduled[i*2]-(5+i/3)*step)<1e-8);
+});
+test('dense-grid input works, but invalid version, length, event ranges and oversized meters fail',()=>{
+  const lane=Array(16).fill(0);lane[4]=.5;
+  const dense={format:'movaeriah-rhythm-sheet',version:1,bpm:83,barCount:2,bars:[
+    {index:0,section:'Phrase',snare:lane},{index:1,section:'Stop',stop:true}
+  ]};
+  const sheet=readRhythmSheet(dense);
+  assert.deepEqual(sheet.events,[{track:'snare',step:4,velocity:.5,roll:0}]);
+  assert.deepEqual(sheet.stops,[{startStep:16,steps:16}]);
+  assert.throws(()=>readRhythmSheet({...sparseSheet,version:2}),/version/);
+  assert.throws(()=>readRhythmSheet({...sparseSheet,bars:161}),/between/);
+  assert.throws(()=>readRhythmSheet({...sparseSheet,meter:[3,4]}),/4\/4/);
+  assert.throws(()=>readRhythmSheet({...sparseSheet,events:[{track:'snare',step:32,velocity:.8}]}),/invalid/);
+});
+
+test('drum blueprint feedback tracks the specific opening blueprint', async () => {
+  const {generateDrumBlueprint}=await import('../genesis-engine.mjs');
+  const p=generateDrumBlueprint({seed:'ui-feedback'});
+  const q=updatePreference({},p,-1);
+  assert.ok(q['Drum blueprints'][p.blueprintId]<0);
+});

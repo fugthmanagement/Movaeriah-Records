@@ -27,8 +27,13 @@
 <a id="adminGenesis" href="./genesis-debug.html" target="_blank" rel="noopener" hidden>Genesis diagnostics ↗</a>
     <section>
       <div class="heading"><div><h2>Your workspace</h2><p id="who"></p></div><button id="signout" class="secondary">Sign out</button></div>
-      <label>View as<select id="role"></select></label>
+      <label><span id="roleLabel">Work focus</span><select id="role"></select></label>
       <p id="roleHelp"></p>
+      <div class="access-panel">
+        <p id="accessSummary"></p>
+        <button type="button" id="refreshAccess" class="secondary">Refresh account access</button>
+        <p id="accessRefreshStatus" role="status" aria-live="polite"></p>
+      </div>
       <details id="passwordSettings"><summary>Change password</summary>
         <form id="changePasswordForm">
           <label>Current password<input name="current" type="password" autocomplete="current-password" required></label>
@@ -38,6 +43,11 @@
         </form>
         <p id="changePasswordStatus" role="status" aria-live="polite"></p>
       </details>
+    </section>
+    <section id="queueUnavailable" hidden>
+      <h2>Private submissions paused</h2>
+      <p>The production desk is not accepting audio uploads right now. Your account is working; changing your work focus won’t enable uploads. Record in Studio or make a beat in Instrument Genesis and download it to your device.</p>
+      <div class="actions"><a href="./studio.html">Open Studio</a><a href="./genesis.html">Open Instrument Genesis</a></div>
     </section>
     <section id="upload" hidden>
       <h2>Submit a session</h2>

@@ -1,4 +1,4 @@
-import { genres, generateArrangement, blendPatterns, retryPattern, analyzeAudio, schedulePattern, renderPattern, updatePreference, genesisTools } from './genesis-engine.mjs';
+import { genres, generateArrangement, blendPatterns, retryPattern, analyzeAudio, schedulePattern, renderPattern, updatePreference, genesisTools, drumBlueprints, generateDrumBlueprint, readRhythmSheet, generateFromRhythmSheet } from './genesis-engine.mjs';
 import { wave } from './audio.js';
 import { connectAccount } from './account.js';
 
@@ -6,10 +6,11 @@ const $ = id => document.getElementById(id);
 const prefsKey = 'movaeriah-genesis-q-v1';
 const debugKey = 'movaeriah-genesis-inspector-v1';
 const feedbackKey = 'movaeriah-genesis-feedback-v1';
+const rhythmSheetsKey = 'movaeriah-genesis-rhythm-sheets-v1';
 const hostedStemSplitVerified = true;
 const durationOf = p => p.bars * 240 / p.bpm;
 const clock = s => Math.floor(s/60) + ':' + String(Math.floor(s%60)).padStart(2,'0');
-const labelFor = id => genres.find(g => g.id === id)?.label || 'Blend';
+const labelFor = id => genres.find(g => g.id === id)?.label || (id==='Drum blueprints'?'Drum blueprints':'Blend');
 const read = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
 const save = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); return true; } catch { return false; } };
 const status = value => { if ($('status')) $('status').textContent = value; };
@@ -177,7 +178,58 @@ function showGenesis() {
   addGenreOptions($('genre'));
   let pattern, analysis, bar = 0, recording, recordTimeout, referenceRevision = 0, pendingMic = false, isAdmin = false;
   let referenceURL, history = [], activeUsesReference = false, activeSources = [], playbackStep=-1;
-  let pickedStemFile, stems=[], stemAbort, stemURLs=[], stemSource;
+  let pickedStemFile, stems=[], stemAbort, stemURLs=[], stemSource, activeStyle, activeDrumBlueprint, activeRhythmSheet;
+  let localSheets=read(rhythmSheetsKey,[]);
+  if(!Array.isArray(localSheets))localSheets=[];
+  localSheets=localSheets.filter(sheet=>sheet&&typeof sheet.id==='string'&&sheet.value);
+  const familyLabels={};
+  const blueprintSelect=$('blueprint');
+  const automatic=element('option','Random · drill and trap pockets');
+  automatic.value='';
+  const all=element('option','Random · all '+drumBlueprints.length+' blueprints');all.value='all';
+  blueprintSelect.replaceChildren(automatic,all);
+  for(const blueprint of drumBlueprints){
+    let group=familyLabels[blueprint.family];
+    if(!group){
+      group=document.createElement('optgroup');
+      group.label=blueprint.familyLabel || blueprint.family;
+      familyLabels[blueprint.family]=group;
+      blueprintSelect.append(group);
+    }
+    const option=element('option',blueprint.label);
+    option.value=blueprint.id;group.append(option);
+  }
+  const updateLength=()=>Number($('length').value);
+  const selectedSheet=()=>localSheets.find(item=>item.id===$('sheet-select').value);
+  function updateSheetState() {
+    const sheet=selectedSheet()?.value;
+    $('sheet-exact').disabled=$('sheet-new').disabled=!sheet;
+    $('sheet-status').textContent=sheet ? sheet.title+' · '+sheet.bpm+' BPM · '+(typeof sheet.bars==='number'?sheet.bars:sheet.barCount||sheet.bars?.length)+' bars' : 'No rhythm sheet selected.';
+  }
+  function fillSheets(selected) {
+    const options=[element('option','Choose saved sheet')];options[0].value='';
+    for(const item of localSheets){const o=element('option',item.value.title);o.value=item.id;options.push(o);}
+    $('sheet-select').replaceChildren(...options);
+    $('sheet-select').value=selected || localSheets[0]?.id || '';
+    updateSheetState();
+  }
+  $('sheet-select').onchange=updateSheetState;
+  $('sheet-file').onchange=async()=>{
+    const file=$('sheet-file').files[0];$('sheet-file').value='';
+    if(!file)return;
+    try{
+      if(file.size>2*1024*1024)throw Error('Choose a rhythm sheet or pack under 2 MB.');
+      const incoming=JSON.parse(await file.text());
+      const sheets=incoming?.format==='movaeriah-rhythm-pack' && incoming.version===1?incoming.sheets:[incoming];
+      if(!Array.isArray(sheets)||sheets.length<1||sheets.length>12)throw Error('A rhythm pack must contain 1 to 12 sheets.');
+      const records=sheets.map(x=>({id:newSeed(),value:readRhythmSheet(x)}));
+      const keep=new Set(records.map(r=>r.value.title));
+      localSheets=[...records,...localSheets.filter(r=>!keep.has(r.value.title))].slice(0,24);
+      const persisted=save(rhythmSheetsKey,localSheets);
+      fillSheets(records[0].id);
+      $('sheet-status').textContent='Loaded '+records.length+(records.length===1?' rhythm sheet.':' rhythm sheets.')+(persisted?' Saved on this device.':' Only available in this tab.');
+    }catch(e){$('sheet-status').textContent=errorText(e);}
+  };
   const stemText=text=>{ $('stem-status').textContent=text; };
   const stemBrowserAvailable=hostedStemSplitVerified || ['localhost','127.0.0.1'].includes(location.hostname);
   if(!stemBrowserAvailable){
@@ -195,7 +247,24 @@ function showGenesis() {
     const section=barSection();
     title.textContent='Beat notes for bar '+(bar+1)+(section?' in '+section.name:'');
     const nodes=[title];
-    for(let pitch=24;pitch<=84;pitch+=12) {
+    const drumRows=pattern.tracks.filter(t=>['kick','snare','clap','hat','openhat'].includes(t.id));
+    const drumsOnly=!pattern.tracks.some(t=>colors[t.id]&&!t.mute&& t.steps?.some(v=>v>0));
+    if(drumsOnly){
+      for(const [index,row] of drumRows.entries()){
+        const y=24+index*35, name=svg('text',{x:3,y:y+12,fill:'#d1c5d2','font-size':11});
+        name.textContent={kick:'Kick',snare:'Snare',clap:'Clap',hat:'Hat',openhat:'Open'}[row.id];nodes.push(name);
+        nodes.push(svg('path',{d:'M '+x0+' '+(y+18)+' h '+width,stroke:'#4b4052','stroke-width':'.6'}));
+        for(let step=0;step<16;step++){
+          const v=row.steps[bar*16+step];
+          if(!(v>0))continue;
+          const mark=svg('rect',{x:x0+step*width/16+3,y:y+v*2,width:width/16-6,height:15,rx:4,fill:row.id==='snare'?'#ff88ad':row.id==='kick'?'#ffc48c':'#a9b3ff',opacity:.4+Math.min(1,v)*.6,class:'piano-note drum-mark','data-track':row.id,'data-step':step,'data-velocity':v.toFixed(2)});
+          const tip=svg('title');tip.textContent=row.label+' · step '+(step+1)+' · velocity '+v.toFixed(2);mark.append(tip);nodes.push(mark);
+          const roll=row.rolls?.[bar*16+step];if(roll)nodes.push(svg('path',{d:'M '+(x0+step*width/16+9)+' '+(y+17)+' h 12',stroke:'#fff','stroke-width':2}));
+        }
+      }
+    }
+    $('roll-legend').textContent=drumsOnly?'Kick, snare, and hats on the 16-step grid. Brighter blocks hit harder.':'Height shows pitch; left to right shows time.';
+    for(let pitch=24;!drumsOnly&&pitch<=84;pitch+=12) {
       const y=top+(hi-pitch)*h/(hi-lo);
       nodes.push(svg('path',{d:'M '+x0+' '+y+' h '+width,stroke:'#4b4052','stroke-width':'.6'}));
       const label=svg('text',{x:7,y:y+4,fill:'#d1c5d2','font-size':13});
@@ -290,16 +359,20 @@ function showGenesis() {
     if (reward) {
       note.reward=reward;
       const rated=previous || pattern;
-      note.action=rated.variant==='blend'?rated.blendVariant:rated.variant;
-      note.updatedValue=preferences?.[rated.variant==='blend'?'blend':rated.genre]?.[note.action] ?? null;
+      note.action=rated.variant==='drum-blueprint'?rated.blueprintId:rated.variant==='blend'?rated.blendVariant:rated.variant;
+      note.updatedValue=preferences?.[rated.variant==='drum-blueprint'?'Drum blueprints':rated.variant==='blend'?'blend':rated.genre]?.[note.action] ?? null;
       const log = read(feedbackKey,[]);
       save(feedbackKey,[note,...(Array.isArray(log)?log:[])].slice(0,28));
     }
     if (!isAdmin) return;
     save(debugKey,{...note,analysis:analysis ? {bpm:analysis.bpm,confidence:analysis.confidence,duration:analysis.duration,onsets:analysis.onsets.slice(0,80),pauses:analysis.pauses.slice(0,30), rhythmHints:analysis.percussion?.length ?? 0,pitchHints:analysis.pitchHints?.length ?? 0} : null});
   }
-  function showPattern(next,{usesReference=false,sources=[],event='generateArrangement',reward,previous,saveToHistory=true} = {}) {
+  function showPattern(next,{usesReference=false,sources=[],event='generateArrangement',reward,previous,saveToHistory=true,mode,blueprint,rhythmSheet} = {}) {
     stop(); bar=0; pattern=next; activeUsesReference=usesReference; activeSources=sources;
+    activeStyle=mode;activeDrumBlueprint=blueprint;activeRhythmSheet=rhythmSheet;
+    const meta=next.blueprint?.label || next.blueprintLabel || drumBlueprints.find(b=>b.id===next.blueprintId)?.label || blueprint?.label;
+    $('blueprint-info').textContent=(meta?meta+' · Drum-first':rhythmSheet?rhythmSheet.title+' · '+(mode==='sheet-exact'?'Grid playback':'New take from this grid'):'')+
+      (next.blueprint?.familyLabel?' · '+next.blueprint.familyLabel:'')+(blueprint?.description?' · '+blueprint.description:'');
     const sections = (pattern.sections || [{name:'Arrangement',startBar:0}]).map(section=>{
       const option = element('option',section.name + (section.motif?' · '+section.motif:'') + ' · bar ' + (section.startBar+1));
       option.value = section.startBar; return option;
@@ -320,6 +393,34 @@ function showGenesis() {
     $('remake').disabled = !analysis;
     if (saveToHistory) void archive(pattern).catch(()=>blendStatus('Could not save this take on this device. You can still download it.'));
   }
+  function playSheet(mode) {
+    const sheet=selectedSheet()?.value;
+    if(!sheet)return;
+    try{
+      const next=generateFromRhythmSheet(sheet,{mode,seed:newSeed(),targetSeconds:updateLength(),previous:pattern,preferences});
+      $('bpm').value=next.bpm;
+      showPattern(next,{event:'rhythm sheet '+mode,mode:'sheet-'+mode,rhythmSheet:sheet,saveToHistory:mode!=='exact'});
+      previewCurrent(mode==='exact'?sheet.title+' rhythm sheet':'a new take from '+sheet.title);
+      $('sheet-status').textContent=mode==='exact'?'Playing the sheet with Genesis drum sounds. No source audio is used.':'Playing a new drum take drawn from this sheet.';
+    }catch(e){$('sheet-status').textContent=errorText(e);}
+  }
+  function randomDrums({announce=true,saveToHistory=true,reward,previous=pattern}={}) {
+    const choice=blueprintSelect.value;
+    const pool=drumBlueprints.filter(b=>(choice==='all'||['pocket','half','step','bounce','roll'].includes(b.family))&&b.id!==previous?.blueprintId);
+    const weights=pool.map(b=>1+.55*Math.max(-1,Math.min(1,Number(preferences?.['Drum blueprints']?.[b.id])||0)));
+    let vote=Math.random()*weights.reduce((a,b)=>a+b,0);
+    const idx=weights.findIndex(w=>(vote-=w)<0);
+    const fixed=choice&&choice!=='all'?choice:pool[Math.max(0,idx)]?.id;
+    const seed=newSeed();
+    const next=generateDrumBlueprint({id:fixed,seed,targetSeconds:updateLength(),previous,preferences});
+    const match=drumBlueprints.find(b=>b.id===(next.blueprintId||next.blueprint?.id)) || drumBlueprints.find(b=>b.id===fixed);
+    $('bpm').value=next.bpm;
+    showPattern(next,{event:reward?'drum blueprint retry':'random drum blueprint',mode:'drum',blueprint:match,saveToHistory,reward,previous});
+    if(announce)previewCurrent(match?.label || next.blueprint?.label || 'the new drum beat');
+  }
+  fillSheets();
+  $('sheet-exact').onclick=()=>playSheet('exact');
+  $('sheet-new').onclick=()=>playSheet('variant');
   function generate(seed = newSeed(),usesReference=false,event='generateArrangement',saveToHistory=true, distinct=false) {
     const bpm = Math.min(190,Math.max(55,Number($('bpm').value) || standardTempo()));
     $('bpm').value = bpm;
@@ -352,7 +453,7 @@ function showGenesis() {
   const reload = async()=>{ history=(await useTakes('readonly',s=>s.getAll())).sort((a,b)=>b.saved-a.saved); drawHistory(); };
   async function archive(take) {
     const id = newSeed();
-    const kind = take.variant==='blend' ? 'Blend' : labelFor(take.genre);
+    const kind = take.blueprint?.label || take.blueprintLabel || (take.variant==='blend' ? 'Blend' : labelFor(take.genre));
     const stamp = new Date();
     const name = kind+' · '+stamp.toLocaleTimeString([], {hour:'numeric',minute:'2-digit',second:'2-digit'});
     await useTakes('readwrite',s=>s.put({id,name,pattern:take,saved:stamp.getTime()}));
@@ -545,7 +646,8 @@ function showGenesis() {
     finally { pendingMic = false; }
   };
   $('genre').onchange = () => { $('bpm').value=standardTempo(); };
-  $('generate').onclick = () => {generate(undefined,false,'random new arrangement',true,true);previewCurrent('the new beat');};
+  $('generate').onclick = () => {try{randomDrums();}catch(e){status(errorText(e));}};
+  $('generate-melodic').onclick=()=>{generate(undefined,false,'new melodic arrangement',true,true);previewCurrent('the new melodic take');};
   $('play').onclick = () => previewCurrent('your arrangement',bar);
   $('stop').onclick = () => { stop(); status('Playback stopped.'); };
   $('prev').onclick = () => { if (bar > 0) { if(playing) $('follow').checked=false; bar--; draw(); } };
@@ -562,8 +664,17 @@ function showGenesis() {
     inspect('updatePreference +1',1,pattern);
   };
   function retry() {
-    const previous=pattern,usesReference=activeUsesReference,sources=activeSources;
+    const previous=pattern,usesReference=activeUsesReference,sources=activeSources,style=activeStyle,sheet=activeRhythmSheet;
     rate(-1,previous);
+    if(style==='drum'){try{randomDrums({reward:-1,previous});}catch(e){status(errorText(e));}return;}
+    if(sheet){
+      try {
+        const next=generateFromRhythmSheet(sheet,{mode:'variant',seed:newSeed(),targetSeconds:updateLength(),previous,preferences});
+        showPattern(next,{event:'rhythm sheet retry',mode:'sheet-variant',rhythmSheet:sheet,previous,reward:-1});
+        previewCurrent('another take from '+sheet.title);
+      }catch(e){status(errorText(e));}
+      return;
+    }
     const options={seed:newSeed(),genre:previous.genre,bpm:previous.bpm,targetSeconds:totalSeconds(),preferences,previous,
       ...(usesReference ? refsOptional() : {})};
     try {
@@ -596,7 +707,8 @@ function showGenesis() {
   }
   $('export').onclick = () => exportAudio(false);
   $('session').onclick = () => exportAudio(true);
-  generate(query.get('seed')?.slice(0,80) || newSeed(),false,'open Beat Lab',false);
+  if(query.get('seed')) generate(query.get('seed').slice(0,80),false,'open library beat',false);
+  else randomDrums({announce:false,saveToHistory:false});
   void connectAccount(a => {
     isAdmin = a?.admin === true;
     $('diagnostics-link').hidden = !isAdmin;

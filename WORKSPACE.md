@@ -56,3 +56,14 @@ This deploys rules, not Firebase Hosting. If working in the console instead, con
 ### Headphones and microphone
 
 Connect headphones before recording, grant browser microphone permission when prompted, and play the backing track. Choose **Microphone and playback devices** in the Booth. Use the input selector when the browser exposes microphones. Use the output selector or system output controls when the browser cannot route output itself. A Bluetooth headset may be forced into a lower-quality call profile when its microphone is active; for more predictable stereo, use wired headphones or a separate mic. The microphone is not played back live, and built-in or open playback speakers can still bleed physically into the microphone.
+
+### Keyless admin setup for the verified management account
+
+If a trusted Admin SDK environment is not available, the label owner can use the management Google account in Google Cloud Shell or their authenticated Google Cloud CLI. In Firebase Console, open the exact Movaeriah-Records project and verify the matching Email/UID on **Authentication → Users**. Run the repo’s owner tool from the checkout:
+
+    python3 tools/manage-label-admin.py
+    python3 tools/manage-label-admin.py --uid 'UID_FROM_FIREBASE_AUTH' --apply
+
+The first command is read-only. The second fails closed unless the active Google account matches the verified management identity, the project is active, Firebase Auth read/write permission is confirmed, and the exact Firebase email and UID match. It only updates that one account’s admin flag, preserves other claims, and checks readback. Then open **Production Desk → Refresh account access** or sign out and back in. Never send a password, OAuth access token, or service-account key in chat. This does not activate paid Storage or enable the producer queue.
+
+Private uploads remain paused until there is an approved storage backend and separate-account verification. If using Google Drive instead, store files privately and enforce the Firebase owner/assignee checks on your server before streaming anything. A consumer My Drive needs delegated owner OAuth; a service account does not own My Drive files or provide storage quota. Do not expose a public Drive link or put OAuth tokens in frontend code.

@@ -11,11 +11,11 @@ class Element {
   replaceChildren(...items) { this.children=[...items]; }
   reset() {}
 }
-async function page() {
+async function page(queueEnabled = true) {
   const nodes = new Map([...markup.matchAll(/id="([^"]+)"/g)].map(([,id])=>[id,new Element(id)]));
   const document = {getElementById:id=>nodes.get(id),createElement:tag=>new Element(tag)};
   const found = [];
-  let claims = {}, changeAccount;
+  let claims = {}, changeAccount, authUser, forcedRefresh = 0;
   const sent = [];
   const firestoreSdk = {
     doc:(_,...segments)=>segments.join('/'), collection:(_,...segments)=>segments.join('/'),
@@ -28,15 +28,25 @@ async function page() {
   };
   const context = vm.createContext({
     document, URL, console, FormData:class { constructor(form){this.form=form;} get(key){return this.form[key];} },
-    __mockAuth:{getAuth:()=>({currentUser:{getIdTokenResult:async()=>({claims})}})},
+    __mockAuth:{getAuth:()=>({currentUser:authUser})},
     __connect:async (onChange,_,services)=>{changeAccount=onChange; services({firestoreSdk});return {};}
   });
   const script = source.replace(/import \{connectAccount,bindResetForm\}[^\n]+/,'const connectAccount = __connect; const bindResetForm = ()=>{};')
-    .replace(/import \{productionQueueEnabled\}[^\n]+/,'const productionQueueEnabled = true;')
+    .replace(/import \{productionQueueEnabled\}[^\n]+/,`const productionQueueEnabled = ${queueEnabled};`)
     .replace(/await import\('https:[^']+'\)/,'__mockAuth');
   await vm.runInContext('(async()=>{'+script+'})()',context);
   return {nodes,found,sent, signIn: async (account=null,customClaims={})=>{
-    claims=customClaims;await changeAccount(account); },
+    claims=customClaims;
+    authUser = account ? {uid:account.uid,email:account.email,getIdTokenResult:async force=>{
+      if (force) forcedRefresh++;
+      return {claims};
+    }} : null;
+    await changeAccount(account); },
+    refresh: async customClaims=>{
+      claims=customClaims;
+      await nodes.get('refreshAccess').onclick({currentTarget:nodes.get('refreshAccess')});
+      return forcedRefresh;
+    },
     switchTo:async value=>nodes.get('role').onchange({target:{value}})};
 }
 test('signed-out state has no producer or artist data requests',async()=>{
@@ -67,4 +77,30 @@ test('admin defaults to Admin and selecting Artist does not rewrite profile clai
   assert.equal(x.nodes.get('upload').hidden,false);
   assert.equal(x.nodes.get('adminDesk').hidden,true);
   assert.equal(x.sent.length,0);
+});
+
+test('choosing Management cannot unlock admin even if browser account details claim it', async()=>{
+  const x=await page(false);
+  await x.signIn({uid:'standard',email:'standard@example.test',admin:true},{});
+  await x.switchTo('Management');
+  assert.match(x.nodes.get('roleHelp').textContent,/not an Admin role/);
+  assert.match(x.nodes.get('accessSummary').textContent,/Standard account/);
+  assert.equal(x.nodes.get('adminGenesis').hidden,true);
+  assert.equal(x.nodes.get('queueUnavailable').hidden,false);
+  assert.equal(x.nodes.get('upload').hidden,true);
+  assert.equal(x.found.length,0);
+});
+test('refresh forces a Firebase token check and unlocks only on a trusted claim', async()=>{
+  const x=await page(false);
+  await x.signIn({uid:'owner',email:'owner@example.test',admin:false},{});
+  assert.equal(await x.refresh({}),1);
+  assert.match(x.nodes.get('accessRefreshStatus').textContent,/not been assigned/);
+  assert.equal(x.nodes.get('adminGenesis').hidden,true);
+  assert.equal(await x.refresh({admin:true}),2);
+  assert.equal(x.nodes.get('role').value,'Admin');
+  assert.match(x.nodes.get('accessRefreshStatus').textContent,/access verified/);
+  assert.equal(x.nodes.get('adminGenesis').hidden,false);
+  assert.equal(x.nodes.get('queueUnavailable').hidden,false);
+  assert.equal(x.nodes.get('upload').hidden,true);
+  assert.equal(x.found.length,0);
 });
