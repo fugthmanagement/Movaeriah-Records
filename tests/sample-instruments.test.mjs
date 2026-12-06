@@ -75,3 +75,14 @@ test('a failed or canceled load is explicit and never substitutes a synthetic vo
   assert.throws(()=>scheduleSampleHit(ctx,{patches:{}},'piano',{}),/No recording was loaded/);
   assert.equal(ctx.trace.oscillators,0);
 });
+
+test('separate recorded rim, room snare, and 808 voices have selectable and distinct recordings',async()=>{
+ const ctx=fakeAudio();
+ const ids=['snare','snare-rim','snare-room','bass-deep','bass-bright','bells'];
+ const bank=await loadInstrumentSamples(ctx,{ids,fetch:fromDisk});
+ assert.equal(new Set(ids.map(id=>bank.patches[id].samples[0].offset)).size,ids.length);
+ scheduleSampleHit(ctx,bank,'snare-room',{at:1,gate:.07});
+ assert.ok(ctx.trace.stopped.at(-1)[0] >= 1.20);
+ scheduleSampleHit(ctx,bank,'snare-rim',{at:2,gate:.07});
+ assert.ok(ctx.trace.stopped.at(-1)[0] < 2.08);
+});

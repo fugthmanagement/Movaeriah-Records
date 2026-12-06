@@ -1,6 +1,7 @@
 import { clock, readScore, makeScore, remixSegments } from './rebuild-logic.mjs';
 import { recordedInstruments } from './sample-instruments.mjs';
 import { wave } from './audio.js';
+import { createRebuildJobStore, classifyLocalRebuild, normalizeAnalysisSpan, REBUILD_AUDIO_LIMIT } from './rebuild-jobs.mjs';
 
 const $=id=>document.getElementById(id), status=t=>{$('status').textContent=t;}, clipStatus=t=>{$('clip-status').textContent=t;};
 const node=(name,txt)=>{const n=document.createElement(name);if(txt!=null)n.textContent=txt;return n;};
@@ -16,6 +17,183 @@ const segmentsById=()=>segments.find(s=>s.id===selectedId);
 const audioModule=()=>import('./sample-instruments.mjs');
 const transcripts=()=>import('./rebuild-transcription.mjs');
 const shownLanes=()=>[...new Map(segments.flatMap(s=>s.lanes.filter(l=>l.notes.length).map(l=>[l.id,l]))).values()];
+function analysisSpan(){return normalizeAnalysisSpan($('analysis-span')?.value);}
+function windowKey(offset,span=60){return Number(offset)+':'+normalizeAnalysisSpan(span);}
+const localJobs=createRebuildJobStore();
+let localJob, localStage='ready', localPending, saveTimer, exiting=false, stemMemory, importedPack, sourceSave;
+const resumeRow=node('div'), jobText=node('p'), jobActions=node('div'), resumeButton=node('button','Resume saved step'),
+ forgetButton=node('button','Remove saved copy');
+resumeRow.className='card stack';jobText.className='muted';jobText.setAttribute('aria-live','polite');
+jobActions.className='row';resumeButton.type=forgetButton.type='button';
+jobActions.append(resumeButton,forgetButton);resumeRow.append(jobText,jobActions);$('status').before(resumeRow);
+function localStatus(message){
+ jobText.textContent=message||(!localJob?'Runs in this tab. Genesis is not a server background job.':
+  'Saved on this device for recovery. Closing the tab pauses work; reopen Genesis to resume. Nothing is uploaded.');
+ resumeButton.hidden=classifyLocalRebuild({...localJob,stage:localStage,pending:localPending})!=='resume';
+ resumeButton.disabled=!!task||(!file&&localPending?.kind==='analyze');
+ forgetButton.hidden=!localJob;
+}
+function persistentSnapshot(){
+ return {
+  title:sessionTitle, trackSeconds, bpm, segments, selectedId, selectedForNew:[...selectedForNew],
+  lanePlan:[...lanePlan], windows:[...analysedWindows].map(([offset,state])=>[offset,{duration:state.duration,
+   segmentSeconds:state.segmentSeconds,bpm:state.bpm,segments:state.segments,warnings:state.warnings}]),
+  remixed, span:analysisSpan(), settings:analysisChoices(), offset:Number($('window').value)||0, sourceName:$('source-label').dataset.name||null,
+  ...(importedPack?{importedPack}:{}),
+ };
+}
+async function saveLocal(stage=localStage,pending=localPending){
+ if(!localJob)return false;
+ const id=localJob.jobId;
+ localStage=stage;localPending=pending;localStatus();
+ try{
+  const written=await localJobs.patch(id,{stage,pending,snapshot:structuredClone(persistentSnapshot())});
+  if(!written&&localJob?.jobId===id){localJob=undefined;localStatus('Another tab replaced the saved job. This tab can keep working without a saved copy.');}
+  return written;
+ }catch(e){
+  if(localJob?.jobId===id)localStatus('Saved copy couldn’t be updated. This tab can still work; export notes before closing. '+errorText(e));
+  return false;
+ }
+}
+function queueLocalSave(){
+ if(!localJob)return;
+ clearTimeout(saveTimer);
+ saveTimer=setTimeout(()=>{void saveLocal();},170);
+}
+async function startLocal(file,name){
+ clearTimeout(saveTimer);
+ const stamp=revision;
+ localJob=undefined;localStage='ready';localPending=undefined;
+ localStatus('Saving this source on this device only…');
+ try{
+  const created=await localJobs.begin({file,name,snapshot:structuredClone(persistentSnapshot())});
+  if(stamp!==revision)return;
+  localJob=created;localStatus();
+ }catch(e){
+  if(stamp!==revision)return;
+  localStatus('Local recovery is unavailable, but this tab can keep working. '+errorText(e));
+ }
+}
+async function rememberedStems(offset,span){
+ if(stemMemory?.key===windowKey(offset,span))return stemMemory.stems;
+ if(!localJob)return null;
+ try{return await localJobs.getStems(localJob.jobId,offset,span);}catch{return null;}
+}
+async function keepStems(offset,span,stems){
+ stemMemory={key:windowKey(offset,span),stems};
+ if(!localJob)return;
+ try{
+  const saved=await localJobs.rememberStems(localJob.jobId,offset,stems,span);
+  if(!saved)localStatus('This tab has the stems, but couldn’t cache them for recovery. If you close it, this window may need separating again.');
+ }catch{
+  localStatus('This tab can keep working, but storage is full or restricted. If you close it, this window may need separating again.');
+ }
+}
+async function inLocalJob(run){
+ await sourceSave;
+ const key=localJob?.jobId;
+ if(!key||!navigator.locks?.request)return run();
+ return navigator.locks.request('movaeriah-rebuild-'+key,{ifAvailable:true},async lock=>{
+  if(!lock){localStatus('Another Genesis tab is already working on this saved job. Let it finish or close that tab first.');return;}
+  return run();
+ });
+}
+function restoreState(saved){
+ const state=saved.snapshot||{};
+ localJob=saved;localStage=saved.stage;localPending=saved.pending;
+ sessionTitle=state.title||saved.source?.name||'Genesis rebuild';
+ trackSeconds=Number.isFinite(state.trackSeconds)?state.trackSeconds:0;
+ bpm=state.bpm;segments=Array.isArray(state.segments)?state.segments:[];
+ selectedId=state.selectedId;selectedForNew=new Set(state.selectedForNew??[]);
+ lanePlan=new Map(state.lanePlan??[]);remixed=state.remixed;
+ for(const [key,origin] of state.windows??[])analysedWindows.set(typeof key==='number'?windowKey(key,60):key,origin);
+ if($('analysis-span'))$('analysis-span').value=localPending?.span??state.span??60;
+ restoreChoices(localPending?.settings??state.settings);
+ if(saved.file)installSource(saved.file,saved.source.name,{restore:true,offset:localPending?.offset??state.offset});
+ else{
+  working(false);
+  status(segments.length?'Recovered this device’s editable notes. Original audio is unavailable.':'No saved source audio is available in this browser.');
+ }
+ if(state.importedPack?.scores?.length>1){importedPack=state.importedPack;drawImportPack();}
+ drawAll();
+ if(remixed?.segments?.length){
+  $('new-result').hidden=false;$('variation-info').textContent=clock(remixed.duration)+' · recovered variation';
+  drawRoll($('new-roll'),remixed.segments[0]);
+ }
+ const resume=classifyLocalRebuild(saved)==='resume';
+ localStatus(resume?'Local work is paused. Resume the saved step here; an unfinished separation restarts only that window.':
+  'Local source and editable notes recovered on this device. No background server job was running.');
+}
+forgetButton.onclick=async()=>{
+ const old=localJob;
+ if(!old)return;
+ clearTimeout(saveTimer);
+ localJob=undefined;localPending=undefined;
+ try{await localJobs.clear(old.jobId);localStatus('Removed the saved local copy. This open tab can keep working until you close it.');}
+ catch(e){localJob=old;localStatus('The saved copy could not be removed. '+errorText(e));}
+};
+resumeButton.onclick=()=>void inLocalJob(async()=>{
+ const next=localPending;
+ if(!next)return;
+ if(next.kind==='redo'){const window=segments.find(s=>s.id===next.segmentId);if(window){choose(window);await retrySegment(window,next.mode,next.settings);}}
+ else if(file&&trackSeconds>0){$('window').value=next.offset;await analyzeWindow(next.offset,{reuse:true,span:next.span,settings:next.settings});}
+ else localStatus('The source is still loading. Try Resume after the duration appears.');
+}).catch(e=>localStatus(errorText(e)));
+localStatus();
+const stemRow=node('div'), stemChoice=node('select'), stemLabel=node('label','Isolated stem'), stemHear=node('button','▶ Isolated 5s'),
+ stemPlayer=node('audio');
+stemRow.className='row';stemRow.hidden=true;stemHear.type='button';stemPlayer.hidden=true;stemPlayer.controls=true;stemPlayer.preload='metadata';
+stemPlayer.setAttribute('aria-label','Isolated source-stem audio');
+for(const [id,name] of [['drums','Drums'],['bass','Bass'],['other','Other / accompaniment'],['vocals','Vocals (when available)']]){
+ const option=node('option',name);option.value=id;stemChoice.append(option);
+}
+stemLabel.append(stemChoice);stemRow.append(stemLabel,stemHear,stemPlayer);$('clip-status').before(stemRow);
+const analysisControls=node('div');analysisControls.className='row';$('window-pick').after(analysisControls);
+function analysisControl(title,id,choices) {
+ const label=node('label',title), select=node('select');select.id=id;
+ for(const [key,name] of choices){const option=node('option',name);option.value=key;select.append(option);}
+ label.append(select);analysisControls.append(label);
+ select.onchange=queueLocalSave;
+ return select;
+}
+const drumProfile=analysisControl('Drum focus','rebuild-drum-profile',[['balanced','Balanced'],['snare-focus','Highlight snare'],['strict','Conservative drum detection']]);
+const uncertainNotes=analysisControl('Uncertain notes','rebuild-uncertain-notes',[['keep','Keep for review'],['soften','Play more quietly'],['skip','Skip below confidence threshold']]);
+function analysisChoices(){return {drumProfile:drumProfile.value,uncertainNotes:uncertainNotes.value};}
+function restoreChoices(settings){
+ if(!settings)return;
+ if(['balanced','snare-focus','strict'].includes(settings.drumProfile))drumProfile.value=settings.drumProfile;
+ if(['keep','soften','skip'].includes(settings.uncertainNotes))uncertainNotes.value=settings.uncertainNotes;
+}
+let isolatedURL;
+function abandonStem(){
+ stemPlayer.pause();
+ if(isolatedURL){URL.revokeObjectURL(isolatedURL);isolatedURL=undefined;}
+ stemPlayer.removeAttribute('src');stemPlayer.hidden=true;
+}
+stemHear.onclick=async()=>{
+ const s=segmentsById();
+ if(!s?.origin)return;
+ stop();abandonStem();
+ const token=operation, selected=stemChoice.value;
+ try {
+  const stems=await rememberedStems(s.origin.offset,s.origin.span??60);
+  if(token!==operation)return;
+  const lane=stems?.find(item=>String(item.name??item.id).toLowerCase()===selected);
+  if(!lane?.blob)throw Error('That isolated stem isn’t saved for this window. Rebuild the source window or choose another stem.');
+  isolatedURL=URL.createObjectURL(lane.blob);stemPlayer.src=isolatedURL;stemPlayer.hidden=false;
+  const start=s.start-s.origin.offset,duration=s.end-s.start;
+  const go=async()=>{
+   if(token!==operation)return;
+   stemPlayer.currentTime=Math.min(Math.max(0,start),Math.max(0,stemPlayer.duration-.01));
+   currentPlayback={type:'stem',player:stemPlayer,start:stemPlayer.currentTime,duration};
+   try{await stemPlayer.play();clipStatus('Playing the isolated '+selected+' source · not the sampled rebuild.');}
+   catch{clipStatus('Tap Play on the isolated source player. This audio is from the actual separated stem, not the note estimate.');}
+  };
+  if(stemPlayer.readyState>=1)await go();
+  else stemPlayer.onloadedmetadata=()=>void go().catch(e=>clipStatus(errorText(e)));
+ }catch(e){if(token===operation)clipStatus(errorText(e));}
+};
+
 function selectView(){
  const next=location.hash==='#new-beat'?'new-beat':'rebuild';
  for(const id of ['rebuild','new-beat']){
@@ -32,7 +210,10 @@ function requestedTone(lane){
  return allowedIds.includes(canonical)?canonical:'piano';
 }
 function setting(lane){
- if(!lanePlan.has(lane.id))lanePlan.set(lane.id,{enabled:true,id:requestedTone(lane)});
+ if(!lanePlan.has(lane.id)){
+  const suggested=lane.confidence>=.67&&lane.suggestions?.find(x=>allowedIds.includes(x.instrument));
+  lanePlan.set(lane.id,{enabled:true,id:suggested?.instrument??requestedTone(lane),suggested:Boolean(suggested)});
+ }
  return lanePlan.get(lane.id);
 }
 async function ensureAudio(){
@@ -46,11 +227,12 @@ function stop(){
  if(currentPlayback?.sources)for(const s of currentPlayback.sources){try{s.stop();}catch{}}
  if(currentPlayback?.gain){try{currentPlayback.gain.disconnect();}catch{}}
  currentPlayback=undefined;
- $('original').pause();
+ $('original').pause();stemPlayer.pause();
  $('play-position').value=0;
 }
 $('stop').onclick=$('stop-new').onclick=stop;
 $('original').addEventListener('play',()=>{
+ if(currentPlayback?.type==='stem'){stemPlayer.pause();currentPlayback=undefined;operation++;}
  if(currentPlayback?.type==='rebuild'){
   const was=currentPlayback;
   for(const s of was.sources){try{s.stop();}catch{}}
@@ -60,40 +242,53 @@ $('original').addEventListener('play',()=>{
  }
 });
 function clearWork(){
- stop();segments=[];analysedWindows.clear();selectedId=undefined;bpm=undefined;remixed=undefined;
+ stop();abandonStem();segments=[];analysedWindows.clear();selectedId=undefined;bpm=undefined;remixed=undefined;
  selectedForNew=new Set();lanePlan=new Map();
  $('new-result').hidden=true;drawAll();
 }
-function loadWindows(){
- const opts=[];const maximum=Math.min(1800,trackSeconds);
- for(let start=0;start<maximum-.02;start+=60){
-  const o=node('option',clock(start)+' – '+clock(Math.min(maximum,start+60)));o.value=start;opts.push(o);
+function loadWindows(offset){
+ const opts=[];const span=analysisSpan(), maximum=Math.min(1800,trackSeconds);
+ for(let start=0;start<maximum-.02;start+=span){
+  const o=node('option',clock(start)+' – '+clock(Math.min(maximum,start+span)));o.value=start;opts.push(o);
  }
  $('window').replaceChildren(...opts);
+ const start=Number(offset);
+ if(Number.isFinite(start)&&opts.length)$('window').value=String(Math.min(Number(opts.at(-1).value),Math.floor(start/span)*span));
  $('window-pick').hidden=!opts.length;
- $('analyze').disabled=!opts.length;
+ $('analyze').disabled=Boolean(task)||!opts.length;
 }
-$('source').onchange=()=>{
- const src=$('source').files[0];$('source').value='';
- if(!src)return;
- if(src.size>128*1024*1024){status('This browser workflow accepts files up to 128 MB. Try an MP3 or a trimmed clip.');return;}
- const stamp=++revision;
- task?.abort();task=undefined;decodedPromise=undefined;
- file=src;trackSeconds=0;working(false);$('progress').hidden=true;sessionTitle=src.name.replace(/\.[a-z0-9]+$/i,'');
- clearWork();
+if($('analysis-span'))$('analysis-span').onchange=()=>{
+ loadWindows(Number($('window').value));queueLocalSave();
+};
+function installSource(src,name,{restore=false,offset=0}={}){
+ const stamp=revision;
+ file=src;decodedPromise=undefined;
  if(fileURL)URL.revokeObjectURL(fileURL);fileURL=URL.createObjectURL(src);
  const player=$('original');
  $('source-controls').hidden=false;$('window-pick').hidden=true;
- $('source-label').textContent=src.name;
+ $('source-label').dataset.name=name;$('source-label').textContent=name;
+ if(trackSeconds>0)loadWindows(offset);
  player.onloadedmetadata=()=>{
   if(stamp!==revision)return;
   trackSeconds=player.duration;
   if(!Number.isFinite(trackSeconds)||trackSeconds<=0){status('This browser couldn’t read the length of this audio. Try converting it to MP3 or WAV.');return;}
-  $('source-label').textContent=src.name+' · '+clock(trackSeconds);
-  loadWindows();status('Pick a window, then start the rebuild.');
+  $('source-label').textContent=name+' · '+clock(trackSeconds);
+  loadWindows(offset);
+  status(restore&&localPending?'Saved audio is ready. Resume the work on this device.':restore&&segments.length?'Audio and editable notes restored.':'Pick a window, then start the rebuild.');
+  queueLocalSave();localStatus();
  };
  player.onerror=()=>{if(stamp===revision)status('This browser couldn’t open this file. Try a standard MP3 or WAV.');};
  player.src=fileURL;player.load();
+}
+$('source').onchange=()=>{
+ const src=$('source').files[0];$('source').value='';
+ if(!src)return;
+ if(src.size>REBUILD_AUDIO_LIMIT){status('This browser workflow accepts files up to 128 MB. Try an MP3 or a trimmed clip.');return;}
+ ++revision;task?.abort();task=undefined;decodedPromise=undefined;stemMemory=undefined;
+ file=src;trackSeconds=0;working(false);$('progress').hidden=true;sessionTitle=src.name.replace(/\.[a-z0-9]+$/i,'');
+ importedPack=undefined;drawImportPack();clearWork();
+ installSource(src,src.name);
+ sourceSave=startLocal(src,src.name);
 };
 async function sourcePCM(src,signal){
  const Offline=window.OfflineAudioContext||window.webkitOfflineAudioContext;
@@ -118,10 +313,10 @@ function progress(update){
  if(Number.isFinite(update?.progress))p.value=clip(update.progress,0,1);else p.removeAttribute('value');
  status(update?.message||names[update?.phase]||'Working on this device…');
 }
-function mergeWindow(offset,result){
- analysedWindows.set(offset,result);
+function mergeWindow(offset,span,result){
+ analysedWindows.set(windowKey(offset,span),result);
  const updates=result.segments.map((raw,i)=>({
-  id:'audio:'+offset+':'+i,start:raw.start+offset,end:raw.end+offset,origin:{offset,index:raw.index??i},kept:false,
+  id:'audio:'+offset+':'+span+':'+i,start:raw.start+offset,end:raw.end+offset,origin:{offset,span,index:raw.index??i},kept:false,
   lanes:raw.lanes.map(lane=>({...lane,notes:lane.notes.map(n=>({...n,start:n.start+offset}))}))
  }));
  const start=offset,end=offset+(result.duration??60)-.005;
@@ -132,34 +327,60 @@ function mergeWindow(offset,result){
  selectedId=updates[0]?.id??segments[0]?.id;
 }
 function working(on){
- $('analyze').disabled=on||!file;
+ $('analyze').disabled=on||!file||!(trackSeconds>0);
  $('cancel').disabled=!on;
+ if($('analysis-span'))$('analysis-span').disabled=on;
+ drumProfile.disabled=uncertainNotes.disabled=on;
+ $('window').disabled=on;
  $('retry').disabled=on||!segmentsById()?.origin;
+ if(on)resumeButton.disabled=true;else localStatus();
 }
-$('cancel').onclick=()=>task?.abort();
-$('analyze').onclick=async()=>{
+async function getWindowStems(src,offset,signal,{cached=true,span=analysisSpan()}={}){
+ const stamp=revision;
+ const prior=cached?await rememberedStems(offset,span):null;
+ if(signal.aborted||stamp!==revision)throw new DOMException('Cancelled','AbortError');
+ if(prior)return prior;
+ progress({phase:'decode',progress:0});
+ const {separateStems}=await import('./stem-engine.mjs');
+ let input=src;
+ if(offset>0||trackSeconds>span-.02||src.size>24*1024*1024){
+  const decoded=await sourcePCM(src,signal);
+  input=cropPCM(decoded,offset,Math.min(span-.02,trackSeconds-offset));
+ }
+ const stems=await separateStems(input,{signal,onProgress:progress});
+ if(signal.aborted||stamp!==revision)throw new DOMException('Cancelled','AbortError');
+ await keepStems(offset,span,stems);
+ return stems;
+}
+async function analyzeWindow(offset,{reuse=true,span=analysisSpan(),settings=analysisChoices()}={}){
  if(!file||task)return;
- const src=file,stamp=revision,offset=Number($('window').value), abort=new AbortController();
+ if(!Number.isFinite(offset)||offset<0||offset>=trackSeconds){status('Pick a valid audio window before rebuilding.');return;}
+ const src=file,stamp=revision,abort=new AbortController(),pending={kind:'analyze',offset,span,settings};
  task=abort;stop();working(true);
  try{
-  progress({phase:'decode',progress:0});
-  const {separateStems}=await import('./stem-engine.mjs');
-  // A short file can be passed directly; longer files are sliced locally first.
-  let input=src;
-  if(offset>0||trackSeconds>59.98||src.size>24*1024*1024){
-   const decoded=await sourcePCM(src,abort.signal);
-   input=cropPCM(decoded,offset,Math.min(59.98,trackSeconds-offset));
-  }
-  const stems=await separateStems(input,{signal:abort.signal,onProgress:progress});
+  const prior=reuse?await rememberedStems(offset,span):null;
+  await saveLocal(prior?'transcribing':'separating',pending);
+  const stems=prior??await getWindowStems(src,offset,abort.signal,{cached:false,span});
+  if(stamp!==revision)return;
+  if(abort.signal.aborted)throw new DOMException('Cancelled','AbortError');
+  await saveLocal('transcribing',pending);
   const {transcribeStems}=await transcripts();
-  const result=await transcribeStems(stems,{signal:abort.signal,onProgress:progress,segmentSeconds:5});
-  if(stamp!==revision||abort.signal.aborted)return;
-  mergeWindow(offset,result);drawAll();
+  const result=await transcribeStems(stems,{signal:abort.signal,onProgress:progress,segmentSeconds:5,settings});
+  if(stamp!==revision)return;
+  if(abort.signal.aborted)throw new DOMException('Cancelled','AbortError');
+  mergeWindow(offset,span,result);drawAll();
+  await saveLocal('ready',null);
   const noteCount=result.segments.reduce((n,s)=>n+s.lanes.reduce((k,l)=>k+l.notes.length,0),0);
   status(noteCount?noteCount+' estimated notes in '+result.segments.length+' windows. Compare A and B and correct one window at a time.':'No reliable notes were detected. Try a section with clearer instrumentation.');
- }catch(e){if(stamp===revision)status(abort.signal.aborted?'Rebuild cancelled. Existing sections are unchanged.':errorText(e));}
- finally{if(task===abort){task=undefined;working(false);$('progress').hidden=true;}}
-};
+ }catch(e){if(stamp===revision){
+  if(!exiting)await saveLocal(abort.signal.aborted?'ready':'failed',abort.signal.aborted?null:pending);
+  status(abort.signal.aborted?'Rebuild cancelled. Existing sections are unchanged.':errorText(e));
+ }}finally{if(task===abort){task=undefined;working(false);$('progress').hidden=true;}}
+}
+$('cancel').onclick=()=>task?.abort();
+$('analyze').onclick=()=>void inLocalJob(()=>analyzeWindow(Number($('window').value))).catch(e=>status(errorText(e)));
+$('window').onchange=queueLocalSave;
+
 function formatPitch(midi){
  return ['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'][midi%12]+(Math.floor(midi/12)-1);
 }
@@ -194,13 +415,17 @@ function drawLanes(){
  root.replaceChildren(...lanes.map(l=>{
   const wrap=node('label'), flag=node('input'), choice=node('select'), pref=setting(l);
   flag.type='checkbox';flag.checked=pref.enabled;flag.setAttribute('aria-label','Include '+l.label);
-  flag.onchange=()=>{pref.enabled=flag.checked;stop();drawRoll($('roll'),segmentsById());drawNotes();if(remixed)drawRoll($('new-roll'),remixed.segments[0]);};
+  flag.onchange=()=>{pref.enabled=flag.checked;stop();drawRoll($('roll'),segmentsById());drawNotes();if(remixed)drawRoll($('new-roll'),remixed.segments[0]);queueLocalSave();};
   choice.setAttribute('aria-label','Sample for '+l.label);
   const tone=allowedIds.includes(pref.id)?pref.id:'piano';
-  for(const id of allowedIds){const o=node('option',fallbackNames[id]);o.value=id;choice.append(o);}
-  choice.value=tone;choice.onchange=()=>{pref.id=choice.value;stop();};
+  const suggestions=new Map((l.suggestions??[]).map(x=>[x.instrument,x]));
+  for(const id of allowedIds){
+   const proposal=suggestions.get(id), o=node('option',fallbackNames[id]+(proposal?' · suggested':''));
+   o.value=id;if(proposal)o.title=proposal.reason;choice.append(o);
+  }
+  choice.value=tone;choice.onchange=()=>{pref.id=choice.value;pref.suggested=false;stop();queueLocalSave();};
   const confidence=Number.isFinite(l.confidence)?' · '+(l.confidence>=.67?'clearer':'estimate'):'';
-  wrap.append(flag,node('span',l.label+confidence),choice);return wrap;
+  wrap.append(flag,node('span',l.label+confidence+(pref.suggested?' · suggested patch, not source ID':'')),choice);return wrap;
  }));
 }
 function editorField(label,v,min,max,step,action){
@@ -218,13 +443,13 @@ function drawNotes(){
   for(const [idx,n] of lane.notes.entries()){
    const row=node('div');row.className='note-row';
    const remove=node('button','Remove');
-   remove.onclick=()=>{stop();lane.notes.splice(idx,1);drawRoll($('roll'),s);drawNotes();};
+   remove.onclick=()=>{stop();lane.notes.splice(idx,1);drawRoll($('roll'),s);drawNotes();queueLocalSave();};
    row.append(node('strong',lane.label),editorField('Note start seconds',(n.start-s.start).toFixed(2),0,(s.end-s.start)-.02,.01,x=>{
-    if(!Number.isFinite(x))return;n.start=s.start+clip(x,0,s.end-s.start-.02);n.duration=Math.max(.02,Math.min(n.duration,s.end-n.start));stop();drawRoll($('roll'),s);drawNotes();
+    if(!Number.isFinite(x))return;n.start=s.start+clip(x,0,s.end-s.start-.02);n.duration=Math.max(.02,Math.min(n.duration,s.end-n.start));stop();drawRoll($('roll'),s);drawNotes();queueLocalSave();
    }),editorField('MIDI pitch',n.pitch,0,127,1,x=>{
-    if(!Number.isFinite(x))return;n.pitch=clip(Math.round(x),0,127);stop();drawRoll($('roll'),s);drawNotes();
+    if(!Number.isFinite(x))return;n.pitch=clip(Math.round(x),0,127);stop();drawRoll($('roll'),s);drawNotes();queueLocalSave();
    }),editorField('Note duration seconds',n.duration.toFixed(2),.02,(s.end-n.start),.01,x=>{
-    if(!Number.isFinite(x))return;n.duration=clip(x,.02,s.end-n.start);stop();drawRoll($('roll'),s);drawNotes();
+    if(!Number.isFinite(x))return;n.duration=clip(x,.02,s.end-n.start);stop();drawRoll($('roll'),s);drawNotes();queueLocalSave();
    }),remove);
    cards.push(row);
    if(cards.length>=150)break;
@@ -237,7 +462,7 @@ function drawNotes(){
   plus.onclick=()=>{
    const last=l.notes.at(-1), at=last?Math.min(s.end-.06,last.start+.12):s.start;
    const drum={kick:36,snare:38,hat:42,openhat:46,clap:39};
-   l.notes.push({start:at,duration:Math.min(.22,s.end-at),pitch:last?.pitch??drum[l.id]??(l.id==='bass'?40:60),velocity:.65});stop();drawRoll($('roll'),s);drawNotes();
+   l.notes.push({start:at,duration:Math.min(.22,s.end-at),pitch:last?.pitch??drum[l.id]??(l.id==='bass'?40:60),velocity:.65});stop();drawRoll($('roll'),s);drawNotes();queueLocalSave();
   };
   tools.append(plus);
  }
@@ -250,6 +475,7 @@ function choose(s){
  $('clip-label').textContent=labelTime(s.start)+' – '+labelTime(s.end)+(s.kept?' · kept':'');
  $('keep').textContent=s.kept?'Unkeep this 5s':'Keep this 5s';
  $('play-original').disabled=!file;
+ stemRow.hidden=!s.origin;
  $('retry').disabled=Boolean(task)||!s.origin;
  drawRoll($('roll'),s);drawNotes();drawNewWindows();
 }
@@ -260,7 +486,7 @@ function drawAll(){
  if(!segments.length)return;
  $('windows').replaceChildren(...segments.map(s=>{
   const button=node('button',clock(s.start)+' – '+clock(s.end)+(s.kept?' ✓':''));
-  button.dataset.id=s.id;button.onclick=()=>{stop();choose(s);clipStatus('');};return button;
+  button.dataset.id=s.id;button.onclick=()=>{stop();choose(s);clipStatus('');queueLocalSave();};return button;
  }));
  drawLanes();
  choose(segmentsById()||segments[0]);
@@ -269,30 +495,45 @@ $('keep').onclick=()=>{
  const s=segmentsById(); if(!s)return;
  s.kept=!s.kept;
  if(s.kept)selectedForNew.add(s.id);else selectedForNew.delete(s.id);
- drawAll();clipStatus(s.kept?'Kept. This window is selected for New Beat and will not be overwritten by a new pass.':'Not marked to keep.');
+ drawAll();queueLocalSave();clipStatus(s.kept?'Kept. This window is selected for New Beat and will not be overwritten by a new pass.':'Not marked to keep.');
 };
-$('retry').onclick=async()=>{
- const s=segmentsById();if(!s?.origin||task)return;
+async function retrySegment(s,mode=$('retry-mode').value,settings=analysisChoices()){
+ if(!s?.origin||task)return;
  if(s.kept){clipStatus('Unkeep this window first so the approved version stays safe.');return;}
- const origin=s.origin, prior=analysedWindows.get(origin.offset), abort=new AbortController();
- if(!prior){clipStatus('Re-import the original audio and rebuild it to retry this window.');return;}
- const mode=$('retry-mode').value;
+ const origin=s.origin, abort=new AbortController(),stamp=revision,
+  pending={kind:'redo',offset:origin.offset,span:origin.span??60,segmentIndex:origin.index,segmentId:s.id,mode,settings},key=windowKey(origin.offset,pending.span);
+ let prior=analysedWindows.get(key);
+ if(!prior){clipStatus('Rebuild the larger original window before retrying this 5s section.');return;}
  const attempt=s.retries||0,sense={balanced:[.53,.63,.44][attempt%3],strict:.2,sensitive:.84}[mode];
- task=abort;stop();working(true);
+ task=abort;stop();working(true);await saveLocal('redoing',pending);
  try{
-  const {redoTranscription}=await transcripts();
-  const next=await redoTranscription(prior,origin.index,{sensitivity:sense,maxVoices:mode==='strict'?1:mode==='sensitive'?3:2},{signal:abort.signal,onProgress:progress});
-  if(abort.signal.aborted)return;
+  const {redoTranscription,restoreTranscription}=await transcripts();
+  if(!prior.hasStemAudio){
+   if(!file){clipStatus('Reopen the original audio to retry this window.');await saveLocal('ready',null);return;}
+   const stems=await getWindowStems(file,origin.offset,abort.signal,{span:pending.span});
+   prior=await restoreTranscription(prior,stems,{signal:abort.signal,onProgress:progress});
+   if(stamp!==revision)return;
+  if(abort.signal.aborted)throw new DOMException('Cancelled','AbortError');
+   analysedWindows.set(key,prior);
+  }
+  const next=await redoTranscription(prior,origin.index,{...settings,sensitivity:sense,maxVoices:mode==='strict'?1:mode==='sensitive'?3:2},{signal:abort.signal,onProgress:progress});
+  if(stamp!==revision)return;
+  if(abort.signal.aborted)throw new DOMException('Cancelled','AbortError');
   const raw=next.segments.find(x=>x.index===origin.index)??next.segments[origin.index];
   if(!raw)throw Error('The selected window could not be rebuilt.');
-  analysedWindows.set(origin.offset,next);
+  analysedWindows.set(key,next);
   s.retries=attempt+1;
   s.lanes=raw.lanes.map(l=>({...l,notes:l.notes.map(n=>({...n,start:n.start+origin.offset}))}));
-  drawAll();clipStatus('Only '+clock(s.start)+' – '+clock(s.end)+' was re-estimated. Neighboring windows are unchanged.');
+  drawAll();await saveLocal('ready',null);
+  clipStatus('Only '+clock(s.start)+' – '+clock(s.end)+' was re-estimated. Neighboring windows are unchanged.');
   status('Window re-estimated. Compare Original and Rebuilt again.');
- }catch(e){clipStatus(abort.signal.aborted?'Redo cancelled.':errorText(e));}
- finally{if(task===abort){task=undefined;working(false);$('progress').hidden=true;}}
-};
+ }catch(e){if(stamp===revision){
+  if(!exiting)await saveLocal(abort.signal.aborted?'ready':'failed',abort.signal.aborted?null:pending);
+  clipStatus(abort.signal.aborted?'Redo cancelled.':errorText(e));
+ }}finally{if(task===abort){task=undefined;working(false);$('progress').hidden=true;}}
+}
+$('retry').onclick=()=>void inLocalJob(()=>retrySegment(segmentsById())).catch(e=>clipStatus(errorText(e)));
+
 function activeEvents(items,from,to){
  const events=[];
  for(const s of items)for(const lane of s.lanes){
@@ -340,8 +581,8 @@ $('play-rebuilt').onclick=()=>{const s=segmentsById();if(s)playback([s],s.start,
 $('play-all').onclick=()=>{if(segments.length)playback(segments,segments[0].start,segments.at(-1).end);};
 setInterval(()=>{
  const p=currentPlayback;if(!p)return;
- if(p.type==='original'&&$('original').paused)return;
- const t=p.type==='original'?$('original').currentTime-p.start:p.context.currentTime-p.start;
+ if(p.type==='original'&&$('original').paused||p.type==='stem'&&p.player.paused)return;
+ const t=p.type==='stem'?p.player.currentTime-p.start:p.type==='original'?$('original').currentTime-p.start:p.context.currentTime-p.start;
  $('play-position').value=clip(t/p.duration,0,1);
  if(t>=p.duration+.012||p.type==='original'&&$('original').ended)stop();
 },44);
@@ -358,27 +599,55 @@ function exportScore(title,part){
  saveBlob(new Blob([JSON.stringify(score)],{type:'application/json'}),'movaeriah-genesis-notes.json');
 }
 $('export').onclick=()=>{try{exportScore(sessionTitle,segments);clipStatus('Editable note sheet downloaded. No source audio is embedded.');}catch(e){clipStatus(errorText(e));}};
+function drawImportPack(){
+ const wrapper=$('import-pack'), select=$('import-pack-score');
+ if(!wrapper||!select)return;
+ wrapper.hidden=!(importedPack?.scores?.length>1);
+ if(wrapper.hidden){select.replaceChildren();return;}
+ const placeholder=node('option','Choose a score from this pack');placeholder.value='';placeholder.disabled=true;
+ select.replaceChildren(placeholder,...importedPack.scores.map((score,index)=>{
+  const option=node('option',score.title||'Score '+(index+1));option.value=index;return option;
+ }));
+ select.value=Number.isInteger(importedPack.selected)?String(importedPack.selected):'';
+}
+function openScore(score,pack){
+ ++revision;task?.abort();task=undefined;decodedPromise=undefined;stemMemory=undefined;
+ clearWork();file=undefined;trackSeconds=0;working(false);$('progress').hidden=true;
+ if(fileURL)URL.revokeObjectURL(fileURL);fileURL=undefined;$('original').removeAttribute('src');$('original').load();
+ $('source-controls').hidden=true;
+ segments=structuredClone(score.segments);sessionTitle=score.title;bpm=score.bpm;importedPack=pack;
+ selectedForNew=new Set(segments.filter(s=>s.kept).map(s=>s.id));
+ drawImportPack();drawAll();sourceSave=startLocal(undefined);
+ status('Note sheet opened. Original playback and automatic redo require loading the original audio again.');
+}
+if($('import-pack-score'))$('import-pack-score').onchange=()=>{
+ const index=Number($('import-pack-score').value), score=importedPack?.scores?.[index];
+ if(!score)return;
+ openScore(score,{...importedPack,selected:index});
+};
 $('import-score').onchange=async()=>{
  const src=$('import-score').files[0];$('import-score').value='';
  if(!src)return;
+ const stamp=revision;
  try{
-  const score=readScore(await src.text());
-  const stamp=++revision;task?.abort();task=undefined;
-  clearWork();file=undefined;trackSeconds=0;working(false);$('progress').hidden=true;
-  if(fileURL)URL.revokeObjectURL(fileURL);fileURL=undefined;$('original').removeAttribute('src');$('original').load();
-  $('source-controls').hidden=true;
-  segments=score.segments;sessionTitle=score.title;bpm=score.bpm;
-  selectedForNew=new Set(segments.filter(s=>s.kept).map(s=>s.id));
+  const {importNoteFile}=await import('./rebuild-import.mjs');
+  const result=await importNoteFile(src);
   if(stamp!==revision)return;
-  drawAll();status('Note sheet opened. Original playback and automatic redo require loading the original audio again.');
+  if(result.scores.length===1)openScore(result.scores[0]);
+  else{
+   importedPack={scores:result.scores,format:result.format,details:result.details};
+   drawImportPack();
+   status(result.scores.length+' editable scores found. Choose one to open. These scores will stay separate.');
+  }
  }catch(e){status(errorText(e));}
 };
+
 function drawNewWindows(){
  const root=$('new-windows');
  const choices=segments.filter(s=>s.lanes.some(l=>l.notes.length>0));
  root.replaceChildren(...choices.map(s=>{
   const label=node('label'), flag=node('input');flag.type='checkbox';flag.checked=selectedForNew.has(s.id);
-  flag.onchange=()=>{if(flag.checked)selectedForNew.add(s.id);else selectedForNew.delete(s.id);};
+  flag.onchange=()=>{if(flag.checked)selectedForNew.add(s.id);else selectedForNew.delete(s.id);queueLocalSave();};
   label.append(flag,node('span',clock(s.start)+' – '+clock(s.end)));return label;
  }));
 }
@@ -394,7 +663,7 @@ $('make-new').onclick=()=>{
  remixed=remixSegments(filtered,{seed,bpm,strength:$('variation').value,previous:remixed?.segments});
  $('new-result').hidden=false;
  $('variation-info').textContent=clock(remixed.duration)+' · '+remixed.moved+' timing moves · source pitches retained';
- drawRoll($('new-roll'),remixed.segments[0]);
+ drawRoll($('new-roll'),remixed.segments[0]);queueLocalSave();
  playback(remixed.segments,0,remixed.duration, t=>{$('variation-info').textContent=clock(remixed.duration)+' · '+remixed.moved+' timing moves · '+t;});
 };
 $('play-new').onclick=()=>{if(remixed)playback(remixed.segments,0,remixed.duration,t=>{$('variation-info').textContent=t;});};
@@ -417,4 +686,17 @@ $('export-new-wav').onclick=async()=>{
   change('Variation WAV downloaded.');
  }catch(e){change(errorText(e));}finally{button.disabled=false;}
 };
-window.addEventListener('pagehide',()=>{stop();task?.abort();if(fileURL)URL.revokeObjectURL(fileURL);});
+window.addEventListener('pagehide',event=>{
+ exiting=true;
+ clearTimeout(saveTimer);void saveLocal();
+ stop();task?.abort();
+ if(!event.persisted){if(fileURL)URL.revokeObjectURL(fileURL);abandonStem();}
+});
+document.addEventListener('visibilitychange',()=>{
+ if(document.visibilityState==='hidden'&&localJob){clearTimeout(saveTimer);void saveLocal();}
+});
+window.addEventListener('pageshow',event=>{if(event.persisted){exiting=false;localStatus();}});
+const bootStamp=revision;
+void localJobs.get().then(saved=>{
+ if(saved&&revision===bootStamp)restoreState(saved);
+}).catch(e=>{if(revision===bootStamp)localStatus('This browser can’t reopen a local saved job. You can still work while this tab is open.');});

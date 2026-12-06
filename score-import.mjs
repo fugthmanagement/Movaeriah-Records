@@ -66,7 +66,7 @@ function result(format, raw, tempoEvents, meterEvents, end, measurePositions) {
 }
 
 export function parseMidi(bytes) {
-  const d = new DataView(bytes instanceof Uint8Array ? bytes.buffer : bytes, bytes.byteOffset ?? 0, bytes.byteLength);
+  const d = new DataView(ArrayBuffer.isView(bytes) ? bytes.buffer : bytes, bytes.byteOffset ?? 0, bytes.byteLength);
   const is = (p, s) => [...s].every((c, i) => p + i < d.byteLength && d.getUint8(p + i) === c.charCodeAt(0));
   if (d.byteLength < 14 || !is(0, 'MThd')) throw Error('Invalid Standard MIDI header.');
   const headerSize = d.getUint32(4), type = d.getUint16(8), trackCount = d.getUint16(10), ppq = d.getUint16(12);
@@ -75,6 +75,7 @@ export function parseMidi(bytes) {
   }
   if (!ppq || ppq >= 0x8000) throw Error('MIDI SMPTE timecodes are not supported.');
   const raw = [], tempo = [], meter = [];
+  const programs = new Uint8Array(16);
   let end = 0, p = 8 + headerSize;
   for (let track = 0; track < trackCount; track++) {
     if (!is(p, 'MTrk') || p + 8 > d.byteLength) throw Error('Missing MIDI track.');
@@ -129,9 +130,10 @@ export function parseMidi(bytes) {
         const op = status >> 4, channel = status & 15;
         const pitch = datum(), velocity = op === 12 || op === 13 ? 0 : datum();
         const key = channel * 128 + pitch;
+        if (op === 12) programs[channel] = pitch;
         if (op === 9 && velocity > 0) {
           if (raw.length >= MAX_NOTES) throw Error('This score exceeds 20,000 notes.');
-          const note = { channel, track, pitch, velocity, drum: channel === 9, start: q, end: q };
+          const note = { channel, track, pitch, velocity, program: programs[channel], drum: channel === 9, start: q, end: q };
           raw.push(note);
           if (!active.has(key)) active.set(key, []);
           active.get(key).push(note);

@@ -3,9 +3,25 @@ import { CHUNK_FRAMES, STEM_NAMES, separatePCM, stemHeadroom, stemWav } from './
 const ORT_BASE = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/';
 const MODEL = 'https://huggingface.co/StemSplitio/htdemucs-onnx/resolve/d54ed9eb60e258ea82131c6ee14578628816456a/htdemucs_fp16weights.onnx';
 const MODEL_BYTES = 165_612_636;
+// Cache only the public pinned weights, never the user's audio.
+const WEIGHT_SHA = 'd05c269d0178d2a72ad484b10b11dd370193fc923201c3b27a99f848745db70a';
+const WEIGHT_KEY = new URL('./.genesis-weights-' + WEIGHT_SHA, import.meta.url);
+const CACHE_NAME = 'genesis-stem-model-v1';
 const report = (phase, progress) => self.postMessage({ type: 'progress', phase, progress });
 
 async function getModel() {
+  let cache;
+  try {
+    cache = await self.caches?.open(CACHE_NAME);
+    const saved = await cache?.match(WEIGHT_KEY);
+    if (saved) {
+      const bytes = await saved.arrayBuffer();
+      if (bytes.byteLength === MODEL_BYTES && await weightDigest(bytes) === WEIGHT_SHA) {
+        return { bytes: new Uint8Array(bytes), save: Promise.resolve() };
+      }
+      await cache.delete(WEIGHT_KEY);
+    }
+  } catch { /* Browser storage may be full or private. Download normally. */ }
   let response;
   try { response = await fetch(MODEL, { credentials: 'omit' }); }
   catch { throw Error('Could not download the stem model. Check your connection and retry.'); }
@@ -20,7 +36,14 @@ async function getModel() {
     if (ratio - last >= .015 || ratio === 1) { last = ratio; report('download', ratio); }
   }
   if (offset !== data.length) throw Error('The stem model download was interrupted. Retry on a stable connection.');
-  return data;
+  if (await weightDigest(data) !== WEIGHT_SHA) throw Error('The downloaded stem model failed verification. Try again.');
+  const save = cache ? cache.put(WEIGHT_KEY, new Response(data, {headers:{'Content-Type':'application/octet-stream'}})).catch(() => {}) : Promise.resolve();
+  return { bytes: data, save };
+}
+
+async function weightDigest(bytes) {
+  const digest = await crypto.subtle.digest('SHA-256',bytes);
+  return Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
 }
 
 // getReader works in Safari versions without stream async iterators.
@@ -42,9 +65,9 @@ self.onmessage = async ({ data: { left, right } }) => {
     const ort = await import(ORT_BASE + 'ort.wasm.min.mjs');
     ort.env.wasm.wasmPaths = ORT_BASE;
     ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, self.navigator.hardwareConcurrency || 1) : 1;
-    const model = await getModel();
+    const { bytes, save } = await getModel();
     report('load', 0);
-    session = await ort.InferenceSession.create(model, { executionProviders: ['wasm'], graphOptimizationLevel: 'disabled', enableCpuMemArena: false, enableMemPattern: false });
+    session = await ort.InferenceSession.create(bytes, { executionProviders: ['wasm'], graphOptimizationLevel: 'disabled', enableCpuMemArena: false, enableMemPattern: false });
     report('separate', 0);
     const sources = await separatePCM(left, right, async input => {
       const outputs = await session.run({ mix: new ort.Tensor('float32', input, [1, 2, CHUNK_FRAMES]) });
@@ -58,6 +81,7 @@ self.onmessage = async ({ data: { left, right } }) => {
     report('encode', 0);
     const gain = stemHeadroom(sources);
     const wavs = sources.map(source => stemWav(source, gain));
+    await save;
     await session.release();
     session = null;
     self.postMessage({ type: 'complete', wavs }, wavs);

@@ -30,6 +30,9 @@ function normalizeSettings(input = {}) {
     bassMinHz, bassMaxHz: limit(num(input.bassMaxHz, 230), bassMinHz + 10, 325),
     melodyMinMidi, melodyMaxMidi: Math.round(limit(num(input.melodyMaxMidi, 91), melodyMinMidi + 3, 105)),
     maxVoices: Math.round(limit(num(input.maxVoices, 2), 1, 3)),
+    drumProfile: ['balanced','snare-focus','strict'].includes(input.drumProfile) ? input.drumProfile : 'balanced',
+    uncertainNotes: ['keep','soften','skip'].includes(input.uncertainNotes) ? input.uncertainNotes : 'keep',
+    confidenceFloor: limit(num(input.confidenceFloor,.52),.30,.72),
     melodyInstrument: timbres.includes(input.melodyInstrument) ? input.melodyInstrument : 'piano'
   };
 }
@@ -84,31 +87,93 @@ function peakList(bins, binHz, min, max) {
   return peaks.sort((a,b)=>b.amp-a.amp);
 }
 
-function framePitchs(spec, rate, setting, bass) {
+function shortRms(samples, center, width) {
+  let e=0, sum=0;
+  for(let i=center-(width>>1), end=i+width;i<end;i++) {
+    const x=samples[i]||0;
+    e+=x*x;sum+=x;
+  }
+  return Math.sqrt(Math.max(0,e/width-(sum/width)**2));
+}
+
+function repeatScore(samples, center, lag) {
+  // Compare the band-limited waveform over several cycles. Stronger partials
+  // at 2*f and 3*f still line up at their shared fundamental's period.
+  if(lag<12) return 0;
+  let xx=0, yy=0, xy=0, sx=0, sy=0;
+  const width=Math.max(456,Math.min(1080,Math.round(lag*2.3)));
+  const start=center-(width>>1)-(lag>>1);
+  for(let j=0;j<width;j+=2){
+    const x=samples[start+j]||0,y=samples[start+j+lag]||0;
+    xx+=x*x; yy+=y*y; xy+=x*y; sx+=x; sy+=y;
+  }
+  const n=Math.ceil(width/2);
+  return limit((xy-sx*sy/n)/Math.sqrt(Math.max(1e-18,(xx-sx*sx/n)*(yy-sy*sy/n))),-1,1);
+}
+
+function bassPitch(spec,samples,frame,rate,min,max,binHz) {
+  const bins=spec.bins;
+  const peaks=peakList(bins,binHz,min,Math.min(max*3.2,1200))
+    .filter(p=>p.frequency<=max*3.1).slice(0,12);
+  const top=peaks[0]?.amp??0;
+  if(top<.008 || spec.rms<.00010) return [];
+  const options=[];
+  const available=peaks.filter(p=>p.amp>top*.105);
+  for(const seed of available){
+    for(let divisor=1;divisor<=3;divisor++){
+      const f=seed.frequency/divisor;
+      if(f<min||f>max || options.some(p=>Math.abs(midi(f)-midi(p.frequency))<.19)) continue;
+      const near=(h)=>{
+        const f0=f*h;
+        const p=available.find(p=>Math.abs(p.frequency-f0)<Math.max(binHz*.85,f0*.022));
+        return p ? p.amp/top : 0;
+      };
+      const h1=near(1),h2=near(2),h3=near(3),h4=near(4);
+      // Reject theoretical subharmonics not supported by two relatively
+      // prime, audible partials. Prevents moving a plain sine down an octave.
+      if(h1<.105 && !(h2>.18&&h3>.18) && !(h3>.2&&h4>.2)) continue;
+      const lag=Math.round(rate/f);
+      let cor=-1;
+      for(const d of [-2,0,2]){
+        const candidate=repeatScore(samples,frame,lag+d);
+        if(candidate>cor) cor=candidate;
+      }
+      if(cor<.43) continue;
+      const pitch=midi(f);
+      const tuning=Math.abs(pitch-Math.round(pitch));
+      const score=.73*cor+.17*h1+.13*(h2*.47+h3*.40+h4*.13)-.018*tuning;
+      const strength=Math.max(h1,.66*Math.min(h2,h3));
+      options.push({frequency:f,pitch:Math.round(pitch),score,cor,tuning,strength});
+    }
+  }
+  options.sort((a,b)=>b.score-a.score);
+  if(!options.length) return [];
+  const best=options[0], runner=options.find(x=>x.pitch!==best.pitch);
+  const margin=limit(runner?(best.score-runner.score)/.16:1,0,1);
+  return [{...best,confidence:limit(.18+.48*best.cor+.16*best.strength+.10*margin-.11*best.tuning,.27,.94)}];
+}
+
+function framePitchs(spec, rate, setting, bass, samples, frame) {
   const { bins } = spec;
   const binHz=rate/(2*(bins.length-1));
   const min=bass ? setting.bassMinHz : hz(setting.melodyMinMidi-.55);
   const max=bass ? setting.bassMaxHz : hz(setting.melodyMaxMidi+.55);
+  if(bass) return bassPitch(spec,samples,frame,rate,min,max,binHz);
   let bandPower=0;
   for(let i=Math.floor(min/binHz);i<Math.min(bins.length,Math.ceil(max/binHz));i++) bandPower+=bins[i]**2;
-  const peaks=peakList(bins,binHz,min,max).slice(0,bass?9:15);
+  const peaks=peakList(bins,binHz,min,max).slice(0,15);
   const top=peaks[0]?.amp ?? 0;
   if (top < .008) return [];
-  const evidence=peaks.filter(p=>p.amp>=top*(bass?.19:.40-.22*setting.sensitivity))
+  const evidence=peaks.filter(p=>p.amp>=top*(.40-.22*setting.sensitivity))
     .map(p=>{
       const notes=midi(p.frequency);
       const amp=interp(bins,p.frequency/binHz);
       const supports=[2,3,4].map(h=>interp(bins,p.frequency*h/binHz));
       const fold=(supports[0]*.26+supports[1]*.13+supports[2]*.08);
-      return {...p,pitch:Math.round(notes),score:amp+(bass?fold*.88:fold),rawRms:spec.rms,
+      return {...p,pitch:Math.round(notes),score:amp+fold,rawRms:spec.rms,
           tuning:Math.abs(notes-Math.round(notes)),powerShare:amp**2/Math.max(1e-12,bandPower)};
     })
     .sort((a,b)=>b.score-a.score);
-  if (bass) {
-    const selected=evidence[0];
-    if (!selected || selected.powerShare<.045) return [];
-    return [{...selected,confidence:limit(.46+.51*selected.powerShare+.10*(1-selected.tuning/.5),.35,.96)}];
-  }
   const out=[];
   const lowerFundamentals=peakList(bins,binHz,Math.min(hz(36),min),min).slice(0,8);
   const harmonicSources=[...evidence,...lowerFundamentals];
@@ -121,24 +186,34 @@ function framePitchs(spec, rate, setting, bass) {
       return harmonic>=2 && harmonic<=6 && Math.abs(ratio-harmonic)<=harmonic*.017;
     });
     if(harmonic) continue;
-    const confidence=limit(.29+.60*p.amp/top+.22*p.powerShare-.16*p.tuning,.25,.90);
+    const confidence=limit(.25+.44*p.amp/top+.49*Math.sqrt(p.powerShare)-.25*p.tuning,.24,.89);
     out.push({...p,confidence});
   }
   return out;
 }
 
-function pitched(samples, rate, start, end, settings, bass) {
+function pitched(samples, rate, start, end, settings, bass, texture) {
   if (!samples?.length) return [];
   const windowSize=bass?2048:1536, fftSize=bass?8192:4096, step=bass?192:220;
   const frameTime=step/rate;
   const span=end-start;
   const frames=[];
-  const rms=[];
+  const rms=[], transients=[], brightness=[];
   let peakEnergy=0;
   for(let n=0;n<=Math.ceil(span/frameTime);n++) {
     const t=start+n*frameTime;
-    const spec=spectrum(samples,Math.round(t*rate),windowSize,fftSize);
-    frames.push(framePitchs(spec,rate,settings,bass));rms.push(spec.rms);
+    const center=Math.round(t*rate);
+    const spec=spectrum(samples,center,windowSize,fftSize);
+    frames.push(framePitchs(spec,rate,settings,bass,samples,center));rms.push(spec.rms);
+    transients.push(shortRms(samples,center,Math.round(rate*.016)));
+    if(texture){
+      const delta=rate/fftSize;
+      let power=0,weighted=0;
+      for(let k=Math.ceil(90/delta);k<Math.min(spec.bins.length,Math.ceil(4800/delta));k++){
+        const p=spec.bins[k]**2;power+=p;weighted+=p*k*delta;
+      }
+      brightness.push(power>1e-8?weighted/power:0);
+    }
     peakEnergy=Math.max(peakEnergy,spec.rms);
   }
   if(peakEnergy<.00012) return [];
@@ -154,9 +229,31 @@ function pitched(samples, rate, start, end, settings, bass) {
     const duration=ms(noteEnd-noteStart);
     if(duration < .045) return;
     const velocity=limit(.24+.64*Math.sqrt(run.rms/run.count/Math.max(gate,q(rms,.95))),.24,.97);
-    notes.push({start:ms(noteStart),duration,pitch,velocity:ms(velocity),confidence:ms(run.confidence/run.count)});
+    const stability=limit(run.count/Math.max(1,run.last-run.first+1),0,1);
+    const strength=limit(run.rms/run.count/Math.max(gate,q(rms,.95)),.05,1);
+    const confidence=limit(run.confidence/run.count*(.73+.16*stability+.11*Math.sqrt(strength)),.15,.94);
+    notes.push({start:ms(noteStart),duration,pitch,velocity:ms(velocity),confidence:ms(confidence)});
   };
+  const envelopeRef=Math.max(.0002,q(transients,.91));
+  const splitDistance=Math.max(5,Math.ceil(.15/frameTime));
+  const reattackMin=bass?.16:.12;
+  let lastReattack=-1e6;
   for(let n=0;n<frames.length;n++) {
+    if(n>=2&&n<frames.length-1&&n-lastReattack>=splitDistance) {
+      const old=transients[n-1], before=Math.max(transients[n-2],transients[n-3]??0);
+      const higher=Math.min(transients[n],transients[n+1]);
+      if(higher>Math.max(envelopeRef*.28,old*2.5) && old<before*.83) {
+        for(const [pitch,run] of records) {
+          if((n-run.first)*frameTime>=reattackMin && frames[n].some(p=>p.pitch===pitch) &&
+            old<Math.max(.00022,run.peak*.29)){
+            run.last=Math.min(run.last,n-2);
+            finish(pitch,run);
+            records.delete(pitch);
+            lastReattack=n;
+          }
+        }
+      }
+    }
     for(const [pitch,run] of records) {
       if(n-run.last>2) { finish(pitch,run); records.delete(pitch); }
     }
@@ -164,10 +261,10 @@ function pitched(samples, rate, start, end, settings, bass) {
     for(const p of frames[n]) {
       let rec=records.get(p.pitch);
       if(!rec) {
-        rec={first:n,last:n,count:0,rms:0,confidence:0};
+        rec={first:n,last:n,count:0,rms:0,confidence:0,peak:0};
         records.set(p.pitch,rec);
       }
-      rec.last=n;rec.count++;rec.rms+=rms[n];rec.confidence+=p.confidence;
+      rec.last=n;rec.count++;rec.rms+=rms[n];rec.confidence+=p.confidence;rec.peak=Math.max(rec.peak,transients[n]);
     }
   }
   for(const [pitch,run] of records) finish(pitch,run);
@@ -178,7 +275,15 @@ function pitched(samples, rate, start, end, settings, bass) {
     const a=notes[n], b=notes[n+1];
     if(a.start+a.duration>b.start) a.duration=ms(b.start-a.start);
   }
-  return notes.filter(n=>n.duration>=.045);
+  const detected=notes.filter(n=>n.duration>=.045);
+  if(texture){
+    const active=rms.flatMap((r,k)=>r>=gate?[k]:[]);
+    texture.activeFraction=active.length/Math.max(1,frames.length);
+    texture.brightness=q(active.map(k=>brightness[k]),.5);
+    texture.noteDuration=q(detected.map(n=>n.duration),.5);
+    texture.crest=q(transients,.88)/Math.max(.0002,q(transients,.5));
+  }
+  return detected;
 }
 
 function band(bins,df,lo,hi) {
@@ -204,12 +309,14 @@ function drumHits(samples,rate,start,end,settings) {
   const scaled=onset.map(vals=>vals.map((v,k)=>v/scales[k]));
   const point=(i,c)=>Math.max(scaled[i]?.[c] ?? 0,scaled[i-1]?.[c] ?? 0,scaled[i+1]?.[c] ?? 0);
   const sensitivity=settings.sensitivity;
+  const snareBias=settings.drumProfile==='snare-focus'?.12:settings.drumProfile==='strict'?-.10:0;
+  const strictness=settings.drumProfile==='strict'?.12:0;
   const defs=[
-    { name:'kick', which:0, midi:36, length:.14, spacing:.087, gate:Math.max(.18,.64-.55*sensitivity),
+    { name:'kick', which:0, midi:36, length:.14, spacing:.087, gate:Math.max(.18,.64-.55*sensitivity+strictness),
       decide:i=>point(i,0)>=.26*point(i,1) && bands[i][0]>=.75*bands[i][1] && bands[i][0]>=.58*bands[i][2] },
-    { name:'snare', which:2, midi:38, length:.12, spacing:.079, gate:Math.max(.22,.75-.58*sensitivity),
+    { name:'snare', which:2, midi:38, length:.12, spacing:.079, gate:Math.max(.18,.75-.58*sensitivity-snareBias),
       decide:i=>point(i,1)>.11 && bands[i][1]>=.18*bands[i][3] && (bands[i][2]+.5*bands[i][1])>=bands[i][3]*.79 && (point(i,0)<point(i,2)*1.65 || point(i,2)>1.1) },
-    { name:'hat', which:3, midi:42, length:.064, spacing:.046, gate:Math.max(.20,.70-.53*sensitivity),
+    { name:'hat', which:3, midi:42, length:.064, spacing:.046, gate:Math.max(.20,.70-.53*sensitivity+strictness),
       decide:i=>(point(i,3)>=.72*point(i,2) || point(i,1)<.25) && (bands[i][3]>=1.23*bands[i][2] || bands[i][1]<.13*bands[i][3]) }
   ];
   for(const d of defs) {
@@ -219,20 +326,64 @@ function drumHits(samples,rate,start,end,settings) {
       if(x<d.gate || x<scaled[i-1][d.which] || x<=scaled[i+1][d.which] || !d.decide(i)) continue;
       const time=Math.max(start,start+(i-lead)*hop+.009);
       if(time>=end-.012) continue;
+      const [low,body,mid,high]=bands[i];
+      const bodyRatio=body/Math.max(.001,high), edgeRatio=high/Math.max(.001,mid);
+      const nearKick=defaults.kick.some(k=>Math.abs(k.start-time)<.028);
+      const nearSnare=defaults.snare.some(k=>Math.abs(k.start-time)<.024);
+      // Low + cymbal events can resemble the broadband shape of a snare.
+      // Look for independent snare-body energy before adding a third label.
+      if(d.name==='snare'&&nearKick) {
+        const tail=bands[i+2]??bands[i];
+        if(bodyRatio<1.54-snareBias*1.6 && tail[1]<tail[3]*(1.18-snareBias)) continue;
+      }
+      // A loud snare's own top edge is not automatically a separate hat.
+      if(d.name==='hat'&&nearSnare&&edgeRatio<1.62+strictness&&bodyRatio>.45) continue;
+      const character=d.name==='kick' ? limit(low/Math.max(.001,body)*.22,0,1) :
+        d.name==='snare' ? limit(bodyRatio*.38,0,1) :
+        limit(edgeRatio*.27+(1-limit(bodyRatio,0,1))*.30,0,1);
       const prev=hits.at(-1);
-      const event={time,strength:x};
+      const event={time,strength:x,character,overlaps:nearKick||nearSnare};
       if(prev && time-prev.time<d.spacing) {
         if(prev.strength<x) hits[hits.length-1]=event;
       } else hits.push(event);
     }
     for(const h of hits) {
-      if(d.name==='hat'&&defaults.snare.some(s=>Math.abs(s.start-h.time)<.023)&&h.strength<.78) continue;
       defaults[d.name].push({start:ms(h.time),duration:ms(Math.min(d.length,end-h.time)),
         pitch:d.midi,velocity:ms(limit(.29+.41*Math.sqrt(h.strength),.25,.98)),
-        confidence:ms(limit(.28+.38*Math.sqrt(h.strength),.25,.88))});
+        confidence:ms(limit(.19+.34*Math.sqrt(h.strength)+.27*h.character-(h.overlaps?.055:0),.22,.91))});
     }
   }
   return defaults;
+}
+
+function timbreSuggestions(id, notes, texture = {}) {
+  if(!notes.length) return [];
+  const out=[];
+  const add=(instrument,label,reason)=>{if(!out.some(x=>x.instrument===instrument))out.push({instrument,label,reason});};
+  if(id==='melody'){
+    const sustaining=(texture.activeFraction>.71 && texture.crest<3.3) ||
+      (texture.noteDuration>.32 && texture.crest<3.1);
+    const bright=texture.brightness>780;
+    const attacky=texture.crest>2.55 || texture.noteDuration<.20;
+    if(bright) add('bells','Bright bell','A brighter patch can bring out the upper notes of this segment.');
+    if(texture.brightness>=535 && texture.brightness<=780 && texture.crest>=1.29 && texture.noteDuration<=.23)
+      add('piano','Recorded piano','A defined attack can keep these midrange note changes clear.');
+    if(sustaining) add('pad','Soft strings / pad','A continuous texture can carry the longer notes without hard re-attacks.');
+    if(attacky) add('pluck','Tight pluck','A short patch leaves space between the sharper attacks.');
+    add('piano','Recorded piano','A clear neutral patch for checking pitch and note timing.');
+    if(!bright) add('guitar','Soft guitar','A softer alternate color without the heavy sustained tail.');
+    if(!sustaining) add('pad','Soft strings / pad','A sustained alternative if you want a less percussive result.');
+  }else if(id==='bass'){
+    const deep=q(notes.map(n=>n.pitch),.5)<=36;
+    add(deep?'bass-deep':'bass-bright',deep?'Deep 808':'Bright bass',
+      deep?'Most estimated notes sit in the sub register.':'An upper bass register can read more clearly with extra harmonic color.');
+    add('bass','Recorded 808','A neutral substitute for comparing the bass note timing.');
+  }else if(id==='snare'){
+    add('snare','Recorded snare','A neutral patch for checking the transcribed backbeat.');
+    add('snare-rim','Dry rim','A short alternative that separates fast accents.');
+    add('snare-room','Room snare','A fuller alternate tone, not an identification of the source.');
+  }
+  return out.slice(0,3);
 }
 
 export function transcribeSegmentPCM(source, start, end, index, inputSettings = {}) {
@@ -242,12 +393,22 @@ export function transcribeSegmentPCM(source, start, end, index, inputSettings = 
   }
   const settings=normalizeSettings(inputSettings);
   const drums=drumHits(source.drums,rate,start,end,settings);
+  const texture={};
   const noteMap={...drums,bass:pitched(source.bass,rate,start,end,settings,true),
-    melody:pitched(source.other,rate,start,end,settings,false)};
+    melody:pitched(source.other,rate,start,end,settings,false,texture)};
   const lanes=TRANSCRIPTION_LANES.map(base=>{
-    const notes=noteMap[base.id].map(n=>({...n,duration:ms(Math.min(n.duration,ms(end)-n.start))})).filter(n=>n.duration>=.012);
+    const notes=noteMap[base.id].flatMap(n=>{
+      const uncertain=n.confidence<settings.confidenceFloor;
+      if(uncertain&&settings.uncertainNotes==='skip') return [];
+      const duration=ms(Math.min(n.duration,ms(end)-n.start));
+      if(duration<.012) return [];
+      const velocity=uncertain&&settings.uncertainNotes==='soften' ?
+        ms(n.velocity*limit(.22+.63*n.confidence/settings.confidenceFloor,.3,.85)) : n.velocity;
+      return [{...n,duration,velocity}];
+    });
+    const suggestions=timbreSuggestions(base.id,notes,texture);
     return {...base,instrument:base.id==='melody'?settings.melodyInstrument:base.instrument,
-      confidence:ms(mean(notes.map(n=>n.confidence))),notes};
+      confidence:ms(mean(notes.map(n=>n.confidence))),notes,suggestions};
   });
   return {index,start:ms(start),end:ms(end),settings,lanes};
 }
@@ -338,13 +499,27 @@ if(typeof WorkerGlobalScope!=='undefined'&&globalThis instanceof WorkerGlobalSco
   };
 }
 
-export async function transcribeStems(stems, options = {}) {
-  const source=await decodeStems(stems, options);
-  const result=await runWorker(source,{options:{segmentSeconds:options.segmentSeconds,settings:options.settings}},options);
+function attachSource(result, source) {
   const sourceId='stem-'+Date.now().toString(36)+'-'+(++nextId).toString(36);
   const token={};
   liveSources.set(token,source);
   return {...result,sourceId,[sourceLink]:token};
+}
+
+export async function transcribeStems(stems, options = {}) {
+  const source=await decodeStems(stems, options);
+  const result=await runWorker(source,{options:{segmentSeconds:options.segmentSeconds,settings:options.settings}},options);
+  return attachSource(result,source);
+}
+
+export async function restoreTranscription(result, stems, options = {}) {
+  if(!Array.isArray(result?.segments)||!result.segments.length) throw Error('No saved analysis windows are available.');
+  const source=await decodeStems(stems,options);
+  if(result.segments.some(segment=>!Number.isFinite(segment?.start)||!Number.isFinite(segment?.end)||
+    !Number.isInteger(segment?.index)||segment.start<0||segment.end<=segment.start||segment.end>source.duration+.025)) {
+    throw Error('The locally saved stems do not match these analysis windows.');
+  }
+  return attachSource(result,source);
 }
 
 export async function redoTranscription(result, segmentIndex, settings = {}, options = {}) {

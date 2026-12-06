@@ -1,6 +1,6 @@
 import { assets, patchDefinitions } from './samples/catalog.mjs';
 
-const alias = Object.freeze({keys:'piano',bells:'pluck',strings:'pad',openHat:'openhat',closedHat:'hat',hihat:'hat',bass808:'bass',sub:'bass',lead:'synth'});
+const alias = Object.freeze({keys:'piano',strings:'pad',openHat:'openhat',closedHat:'hat',hihat:'hat',bass808:'bass',sub:'bass',lead:'synth'});
 const fetchCache=new Map(), decodedCache=new Map();
 const clamp=(x,lo,hi)=>Math.max(lo,Math.min(hi,x));
 const known=id=>typeof id==='string'&&(Object.hasOwn(alias,id)?alias[id]:id);
@@ -127,7 +127,12 @@ export function scheduleSampleHit(ctx,bank,id,{at=ctx.currentTime,velocity=.7,no
       const gainVelocity=(r===0?velocity:velocity*(.66+r*.05))*level*(patch.level??.8)*(s.level??1)/(notes.length**.64);
       const voiceOffset=finite(s.offset,0);
       const sourceTime=Math.max(.02,Math.min(s.duration,s.buffer.duration-voiceOffset)/rate);
-      const hold=Number.isFinite(gate)&&gate>0?Math.min(sourceTime,gate):Math.min(sourceTime,patch.maxGate??sourceTime);
+      const requested=Number.isFinite(gate)&&gate>0?gate:undefined;
+      // A grid gate describes a drum hit position, not when its natural tail should
+      // be cut. Keep a little tail for body without smearing fast hi-hat rolls.
+      const drumTail=id==='kick'?.18:id==='snare'||id==='snare-room'?.20:id==='clap'?.145:0;
+      const hold=requested===undefined?Math.min(sourceTime,patch.maxGate??sourceTime):
+        Math.min(sourceTime,Math.max(requested,drumTail));
       const attack=Math.min(hold*.24,patch.attack??.003);
       const end=start+hold;
       const release=Math.min(hold*.45,patch.release??.045);

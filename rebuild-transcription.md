@@ -17,3 +17,13 @@ const revised = await redoTranscription(result, 2, { sensitivity: .75 }, { signa
 ```
 
 Input is `[{name:'drums',blob}, {name:'bass',blob}, {name:'other',blob}]` with an optional unused vocals stem from the separator. The caller can explicitly release the source cache with `releaseTranscription(result)`. Chromium smoke-tested with generated stereo WAV fixtures through real OfflineAudioContext and Web Worker. Node tests check known notes, synthetic drum classes, silence, neighboring segments, redo with new pitch ranges, and cancellation. Mobile inference performance has not been measured.
+
+## Quality tuning and original replay choices
+
+Bass candidates now use both spectral partials and waveform period agreement. That helps choose the fundamental when the second and third harmonics dominate. The pitched layer uses short-envelope valleys to separate repeated notes or chords. Percussive estimates look for an independently strong snare body before labeling a kick-plus-hat collision as a snare, and are more conservative about calling the snare's own bright edge a second hi-hat. Dense overlapping hits can still defeat these heuristics. Confidence remains a review cue, not a probability.
+
+Redo settings include `drumProfile` (`balanced`, `snare-focus`, or `strict`) and `uncertainNotes` (`keep`, `soften`, or `skip`) with a `confidenceFloor` (default .52). The default leaves notes and velocities intact. Softer mode keeps disputed notes editable and lowers only their velocity. Some lanes include recorded patch suggestions, based on register, brightness, and sustain characteristics or presented plainly as listening alternatives. A suggested piano, bell, or pad is **not** the identified source instrument.
+
+A deterministic 35-event synthetic stress fixture with weak bass fundamentals, rearticulated chords, and simultaneous percussion matched 30 expected events in the previous detector and 35 in the revised detector; wrong pitch or extra drum detections reduced from 7 to 0. Timing checks use 55 ms drum and 120 ms pitched tolerance, with lane median deviations of 10–22 ms in the revised run. It is a targeted regression fixture, not a dataset benchmark or a claim about accuracy on commercial mixes. For actual user recordings, only diagnostics on private local stem excerpts are available without verified original tracks or annotations.
+
+`restoreTranscription(result, stems, options)` optionally reattaches locally kept stem blobs to a previously saved analysis result. It decodes stems but does not run the detector on a saved section until Redo is requested.

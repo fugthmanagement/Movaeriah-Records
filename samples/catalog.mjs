@@ -482,5 +482,59 @@ export const patchDefinitions={
       "marimba-c4",
       "marimba-c6"
     ]
+  },
+  "snare-rim": {
+    "label": "Tight TR-808 rimshot",
+    "kind": "drum",
+    "level": 0.61,
+    "maxGate": 0.22,
+    "files": [
+      "snare-rim"
+    ]
+  },
+  "snare-room": {
+    "label": "Acoustic snare with room tone",
+    "kind": "drum",
+    "level": 0.71,
+    "maxGate": 0.42,
+    "files": [
+      "snare-acoustic"
+    ]
+  },
+  "bass-deep": {
+    "label": "Deep recorded TR-808 sub",
+    "kind": "pitched",
+    "root": 36,
+    "level": 0.7,
+    "maxGate": 0.84,
+    "attack": 0.009,
+    "release": 0.068,
+    "files": [
+      "sub-808"
+    ]
+  },
+  "bass-bright": {
+    "label": "Punchy recorded TR-808 sub",
+    "kind": "pitched",
+    "root": 36,
+    "level": 0.66,
+    "maxGate": 0.74,
+    "attack": 0.004,
+    "release": 0.055,
+    "files": [
+      "sub-bright"
+    ]
+  },
+  "bells": {
+    "label": "Recorded tubular bells",
+    "kind": "pitched",
+    "root": 72,
+    "level": 0.49,
+    "maxGate": 0.86,
+    "release": 0.11,
+    "files": [
+      "bell-c5",
+      "bell-e5"
+    ]
   }
 };

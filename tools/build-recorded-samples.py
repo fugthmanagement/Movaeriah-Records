@@ -63,7 +63,12 @@ PATCHES={
  'guitar':dict(label='Recorded Spanish nylon-string guitar',kind='pitched',root=60,level=.75,maxGate=.66,files=['guitar-c3','guitar-c4','guitar-c5','guitar-c6']),
  'sax':dict(label='Recorded tenor saxophone',kind='pitched',root=64,level=.60,maxGate=.67,attack=.014,release=.065,files=['sax-c3','sax-c4','sax-c5']),
  'synth':dict(label='Recorded Yamaha TX81Z hardware synth',kind='pitched',root=60,level=.66,maxGate=.55,files=['fm-c3','fm-c4','fm-c5']),
- 'mallet':dict(label='Recorded acoustic marimba',kind='pitched',root=72,level=.61,maxGate=.44,files=['marimba-c4','marimba-c6'])
+ 'mallet':dict(label='Recorded acoustic marimba',kind='pitched',root=72,level=.61,maxGate=.44,files=['marimba-c4','marimba-c6']),
+ 'snare-rim':dict(label='Tight TR-808 rimshot',kind='drum',level=.61,maxGate=.22,files=['snare-rim']),
+ 'snare-room':dict(label='Acoustic snare with room tone',kind='drum',level=.71,maxGate=.42,files=['snare-acoustic']),
+ 'bass-deep':dict(label='Deep recorded TR-808 sub',kind='pitched',root=36,level=.7,maxGate=.84,attack=.009,release=.068,files=['sub-808']),
+ 'bass-bright':dict(label='Punchy recorded TR-808 sub',kind='pitched',root=36,level=.66,maxGate=.74,attack=.004,release=.055,files=['sub-bright']),
+ 'bells':dict(label='Recorded tubular bells',kind='pitched',root=72,level=.49,maxGate=.86,release=.11,files=['bell-c5','bell-e5'])
 }
 
 # VCSL/VSCO do not share the FreePats octave naming convention. The

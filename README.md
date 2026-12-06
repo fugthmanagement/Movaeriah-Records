@@ -26,3 +26,11 @@ The [Movaeriah Records Drive folder](https://drive.google.com/drive/folders/1YXn
 - The old public preset catalog is no longer in the build. This release is not a migration or deletion of prior Studio sessions, Firebase data, saved audio, or browser history.
 
 Run `node --test tests/*.test.mjs` and `node deploy/build.mjs`. Serve the `dist` build via HTTPS or localhost. The separate Creator Desk retains its [Firebase rules and rollout steps](WORKSPACE.md).
+
+### Recovery and file compatibility
+
+Genesis can keep your active rebuild in the current browser profile. It stores the source file, the selected analysis range, completed notes and supported checkpoints locally. Reopening can restore completed work or let you resume an interrupted pass. A browser running in the background can be paused by the phone, and closing the tab stops on-device compute. This static Vercel app does not upload or finish separation server-side. Saved data is subject to browser storage limits and can be cleared from Genesis.
+
+You can open versioned Genesis note sheets, legacy rhythm sheets and packs, legacy playable arrangements, Standard MIDI, or plain MusicXML. The picker inspects content instead of trusting the suffix, so JSON saved as .txt can still open. Old drum packs are drums only; a metadata-only arrangement map has no playable notes. Note sheets don't contain the original audio.
+
+The public, pinned HT-Demucs weights (about 166 MB) can be cached locally after a verified download. A warm cache can skip the repeat transfer; inference still runs for new audio. Genesis uses cross-origin isolation to permit WebAssembly threads on compatible browsers. It does not change authentication or access rules for the Studio or Production Desk.
