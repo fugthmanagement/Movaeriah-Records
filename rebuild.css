@@ -14,3 +14,10 @@
 
 #audio-drop { border:1px dashed var(--line,#4b3d4e); border-radius:.5rem;padding:.65rem }
 #audio-drop.dragging { border-color:#ffc48c }
+
+.mix-layers{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:.55rem}
+.mix-layer{display:grid;gap:.35rem;padding:.6rem;border:1px solid currentColor;border-color:rgba(145,145,165,.3);border-radius:.65rem;min-width:0}
+.mix-layer label{display:flex;gap:.4rem;align-items:center;flex-wrap:wrap;justify-content:space-between}
+.mix-layer input[type=range]{flex:1;min-width:5rem;max-width:8rem;accent-color:#76d6bd}
+.mix-layer output{min-width:4.4em;font-variant-numeric:tabular-nums;text-align:right}
+#mix-level-reset{justify-self:start}

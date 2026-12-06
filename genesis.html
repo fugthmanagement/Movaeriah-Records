@@ -19,13 +19,13 @@
 <p id="status" class="status" role="status">Choose an audio file to start.</p><progress id="progress" aria-label="Processing progress" max="1" hidden></progress>
 <div id="rebuild-results" hidden class="stack">
 <div class="card stack"><div class="title"><h3>5-second comparison</h3><span id="clip-label" class="muted"></span></div>
-<div id="windows" class="chips" aria-label="5-second windows"></div><div class="row"><button id="play-original">▶ Original 5s</button><button id="play-rebuilt" class="primary">▶ Rebuilt 5s</button><button id="play-all">▶ Full rebuild</button><button id="stop">Stop</button><button id="keep">Keep this 5s</button></div>
+<div id="windows" class="chips" aria-label="5-second windows"></div><div class="row"><button id="play-original">▶ Original 5s</button><button id="play-close-mix" hidden>▶ Mix 5s</button><button id="play-rebuilt" class="primary">▶ Rebuilt 5s</button><button id="play-all">▶ Full rebuild</button><button id="stop">Stop</button><button id="keep">Keep this 5s</button></div>
 <div class="row"><label>Redo this window<select id="retry-mode"><option value="balanced">Balanced</option><option value="strict">Fewer false notes</option><option value="sensitive">Catch more detail</option></select></label><button id="retry">Not close · Redo this 5s</button></div>
 <p id="clip-status" class="status" role="status"></p><progress id="play-position" max="1" value="0" aria-label="Playback progress"></progress></div>
 <div id="source-mixer" class="card stack" hidden>
 <div class="title"><h3>Stem mix</h3><span class="muted" id="mix-scope-label"></span></div>
-<p class="muted">Keep a layer’s actual sound, or swap it for its editable notes. Voice starts off. Drums, bass and accompaniment from a mixed song can still contain some bleed.</p>
-<div class="row" id="mix-layers"></div>
+<p class="muted">The mix keeps the real sounds from your file by default. Swap a layer for editable notes or turn it off. Voice starts off. Separated tracks can still contain some bleed.</p>
+<div id="mix-layers" class="mix-layers"></div><button id="mix-level-reset" type="button">Reset levels</button>
 <div class="row"><label>Range <select id="mix-scope"><option value="window">Selected 5 seconds</option><option value="range">Full analyzed range</option></select></label>
 <button class="primary" id="play-stem-mix">▶ Play stem mix</button><button id="download-stem-mix">Download mix WAV</button></div>
 <details><summary>Download individual source tracks</summary><div class="row" id="download-source-stems"></div></details>

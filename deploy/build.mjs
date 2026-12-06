@@ -1,6 +1,6 @@
 import { mkdir,copyFile,rm } from 'node:fs/promises';
 const entry=['index.html','marketplace.html','genesis.html','sample-credits.html','studio.html','workspace.html'];
-const assets=['rebuild.css','workspace.css','studio.css','account.js','audio.js','config.js','rebuild-ui.mjs','rebuild-logic.mjs','rebuild-jobs.mjs','rebuild-import.mjs','rebuild-source-stems.mjs','rebuild-midi.mjs','arrangement-sheet.mjs','rhythm-blueprints.mjs','score-import.mjs',
+const assets=['rebuild.css','workspace.css','studio.css','account.js','audio.js','config.js','rebuild-ui.mjs','rebuild-logic.mjs','rebuild-jobs.mjs','rebuild-import.mjs','rebuild-source-stems.mjs','rebuild-mixer.mjs','rebuild-midi.mjs','arrangement-sheet.mjs','rhythm-blueprints.mjs','score-import.mjs',
   'rebuild-transcription.mjs','rebuild-basic-pitch.mjs','rebuild-vocals.mjs','rebuild-tempo.mjs','rebuild-accompaniment.mjs','sample-instruments.mjs','stem-engine.mjs','stem-worker.mjs','stem-core.mjs','storage.js','studio.js','workspace.js','workspace-rollout.mjs'];
 const dist=new URL('../dist/',import.meta.url);
 await rm(dist,{recursive:true,force:true});
