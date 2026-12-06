@@ -1,6 +1,6 @@
 # Movaeriah Records
 
-Browser-based recording booth and digital label workspace. Serve the repository root over HTTPS, or run `python3 -m http.server 8080` and open http://localhost:8080. Local mode opens directly into the studio and exposes its device-local catalog controls.
+Browser-based recording booth and digital label workspace. Serve the repository root over HTTPS, or run `python3 -m http.server 8080` and open http://localhost:8080. The public homepage opens to the beat library. On localhost, open studio.html for the original local studio and device-local catalog controls.
 
 - **Booth** — Add a library sound to the timeline, put on headphones, then record. The timeline plays through the speakers or headphones while the microphone writes only the new vocal layer. The ring follows the backing duration, or a one-minute clock for a standalone take. Standalone recording stops at one minute. Longer sessions can record through their backing duration.
 - **Studio** — Import browser-supported audio formats, set layer offsets, change gain, mute, and export a stereo WAV. Seek before recording to place an overdub further into the timeline. Timing uses the same Web Audio clock for playback and overdub placement. Input and output latency vary by hardware, so adjust the layer offset when needed.
@@ -18,3 +18,12 @@ Each artist's session metadata and private audio layers are stored under that us
 Deploy `firestore.rules` and `storage.rules` before publishing. They restrict every session document and audio object to its signed-in owner. Use the Firebase Admin SDK from a trusted server environment to assign the `admin: true` claim, then have that user sign out and back in.
 
 The [Movaeriah Records Drive folder](https://drive.google.com/drive/folders/1YXnH5iq7Rn2L3gZQrYQaWdgPwOu5OJGk) is ready for later archive integration. Google Drive credentials remain server-side and are not included in this browser app.
+## Instrument Genesis and creator workflow
+
+- `index.html`: public homepage with eight original beat demos across hip-hop/trap, gospel trap, R&B and country. The Marketplace tab is a free preview catalog, not a payment, licensing or distributor integration.
+- `genesis.html`: editable 16-step patterns, synthesized drums/bass/keys/sax/guitar, local mic and audio timing analysis, MIDI and uncompressed MusicXML import, preference learning, stereo WAV export, and a layered Studio package. Imported audio never leaves the browser. Timing marks and rests inform new patterns; uploaded mixes are not source-separated. PDFs, scanned scores, and compressed MXL are not supported.
+- `studio.html`: original authenticated Booth and Studio. Add a WAV to an existing session, or open a layered packet from Generator. No migration of artists’ existing Firebase studio data is needed.
+- `genesis-debug.html`: admin-claim gate for this browser’s tool registry, last analysis and Q-values. Diagnostics and ratings are local, not cloud-shared.
+- `workspace.html`: creator profiles and explicit private production submissions, claims, and delivery. See [Workspace rollout and roles](WORKSPACE.md). Neither selecting a role nor verifying an email grants privileges. Use Firebase Admin SDK from an authenticated project-owner context to provision the verified management account’s admin claim.
+
+Run `node --test tests/*.test.mjs`. Run `node deploy/build.mjs` then serve `dist` over HTTPS (localhost is suitable for local testing). The Vercel build exposes only the public web files, not configuration/rules documentation or tests. Confirm Firestore and Storage rules and browser-origin support before taking real artist uploads.
