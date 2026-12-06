@@ -34,3 +34,9 @@ Genesis can keep your active rebuild in the current browser profile. It stores t
 You can open versioned Genesis note sheets, legacy rhythm sheets and packs, legacy playable arrangements, Standard MIDI, or plain MusicXML. The picker inspects content instead of trusting the suffix, so JSON saved as .txt can still open. Old drum packs are drums only; a metadata-only arrangement map has no playable notes. Note sheets don't contain the original audio.
 
 The public, pinned HT-Demucs weights (about 166 MB) can be cached locally after a verified download. A warm cache can skip the repeat transfer; inference still runs for new audio. Genesis uses cross-origin isolation to permit WebAssembly threads on compatible browsers. It does not change authentication or access rules for the Studio or Production Desk.
+
+### Timing and vocal isolation
+
+Genesis estimates a tempo and beat offset from isolated drum hits when enough rhythmic evidence exists. The beat guide and optional BPM override do not snap or shift detected notes. Short, sparse, or irregular sections can show no estimate; a halftime/double-time reading may be ambiguous.
+
+The vocal stem is analyzed in a separate, hidden-by-default lane. Strongly correlated voice bleed is reduced before estimating notes from the accompaniment. Showing the vocals plays the original isolated local stem alongside the rebuild if the stem is cached. Exported note sheets retain activity markers and the visibility flag, not any audio; New Beat stays instrumental. The Instrumental stem preview sums separated drums, bass, and other audio without the vocal stem. Some bleed can remain. No Firebase configuration or model has changed.

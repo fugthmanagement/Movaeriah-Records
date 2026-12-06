@@ -3,7 +3,7 @@
 <body><header><a class="brand" href="./genesis.html">MOVAERIAH <span>RECORDS</span></a><h1>Genesis</h1><nav aria-label="Genesis tools"><a href="#rebuild" id="tab-rebuild">Rebuild</a><a href="#new-beat" id="tab-new-beat">New Beat</a></nav></header>
 <main>
 <section id="rebuild" class="pane">
-<div class="lead"><div><p class="eyebrow">01 / REFERENCE</p><h2>Rebuild an audio file</h2><p>Split a mix into stems, estimate the notes, and replay them with recorded instrument samples. A mixed MP3 won’t reveal every original plugin or note.</p></div></div>
+<div class="lead"><div><p class="eyebrow">01 / REFERENCE</p><h2>Rebuild an audio file</h2><p>Separate the audio first, then estimate timing and notes from the instrument stems. Vocals start hidden and muted. A mixed MP3 won’t reveal every original instrument or note.</p></div></div>
 <div class="row"><label class="button">Choose audio<input id="source" type="file" accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg,.flac" class="sr"></label><label class="button">Import note sheet<input id="import-score" type="file"  class="sr"></label></div>
 <div class="row" id="import-pack" hidden><label>Sheet from this pack<select id="import-pack-score"></select></label></div>
 <div id="source-controls" hidden class="card stack"><p id="source-label" class="muted"></p><audio id="original" controls preload="metadata" aria-label="Original audio"></audio><div id="window-pick" class="row"><label>Analyze<select id="analysis-span"><option value="15" selected>Quick: 15 sec</option><option value="30">Preview: 30 sec</option><option value="60">Full: 60 sec</option></select></label><label>Start window<select id="window"></select></label><button class="primary" id="analyze">Separate &amp; rebuild this window</button><button id="cancel" disabled>Cancel</button></div><p class="muted">Audio stays on this device. Separation may need a roughly 166 MB model download. Start with Quick (15 seconds), then switch to 30 or 60 seconds when you need more.</p></div>
@@ -14,7 +14,7 @@
 <div class="row"><label>Redo this window<select id="retry-mode"><option value="balanced">Balanced</option><option value="strict">Fewer false notes</option><option value="sensitive">Catch more detail</option></select></label><button id="retry">Not close · Redo this 5s</button></div>
 <p id="clip-status" class="status" role="status"></p><progress id="play-position" max="1" value="0" aria-label="Playback progress"></progress></div>
 <div class="card stack"><div class="title"><h3>Note sheet</h3><button id="export">Download note sheet</button></div>
-<p class="muted">These are estimated notes by stem. Choose which sampled instruments play them. You can adjust or remove notes without changing the neighboring window.</p>
+<p class="muted">These are estimated notes by stem. Edit them or choose recorded substitutes. Showing vocals displays the voice spans and plays the actual local vocal stem, not a piano substitute.</p>
 <div id="lanes" class="palette"></div><div id="roll" class="roll"></div><details id="note-details"><summary>Edit the notes in this window</summary><div id="note-edit" class="note-edit"></div></details></div>
 </div>
 </section>

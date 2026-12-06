@@ -1,3 +1,5 @@
+import { estimateTempo } from './rebuild-tempo.mjs';
+import { vocalActivity, reduceAlignedVocalBleed } from './rebuild-vocals.mjs';
 // Local note/onset estimation from already separated stems, with no external runtime.
 export const TRANSCRIPTION_SAMPLE_RATE = 11025;
 export const TRANSCRIPTION_SEGMENT_SECONDS = 5;
@@ -7,17 +9,8 @@ export const TRANSCRIPTION_LANES = Object.freeze([
   Object.freeze({ id:'hat', label:'Hi-hat', instrument:'hat', role:'drums' }),
   Object.freeze({ id:'bass', label:'Bass', instrument:'bass', role:'bass' }),
   Object.freeze({ id:'melody', label:'Pitched layer', instrument:'piano', role:'other' }),
-  Object.freeze({ id:'vocals', label:'Vocals', instrument:'piano', role:'vocals' })
+  Object.freeze({ id:'vocals', label:'Vocals', instrument:'voice', role:'vocals' })
 ]);
-// Below this level the vocal stem is treated as separation bleed, not a performance.
-export const VOCAL_ENERGY_FLOOR = 0.006;
-function stemEnergy(samples, rate, start, end) {
-  if(!samples?.length) return 0;
-  const a=Math.max(0,Math.floor(start*rate)), b=Math.min(samples.length,Math.ceil(end*rate));
-  let sum=0;
-  for(let i=a;i<b;i++) sum+=samples[i]*samples[i];
-  return Math.sqrt(sum/Math.max(1,b-a));
-}
 const limit = (n, a, b) => Math.min(b, Math.max(a, n));
 const num = (x, def) => typeof x === 'number' && Number.isFinite(x) ? x : def;
 const ms = x => Math.round(x * 1000) / 1000;
@@ -404,9 +397,12 @@ export function transcribeSegmentPCM(source, start, end, index, inputSettings = 
   const settings=normalizeSettings(inputSettings);
   const drums=drumHits(source.drums,rate,start,end,settings);
   const texture={};
+  const activity=vocalActivity(source,rate,start,end);
+  const accompaniment=activity.length?reduceAlignedVocalBleed(source.other,source.vocals,rate,Math.floor((start-.10)*rate),Math.ceil((end+.10)*rate)):source.other;
   const noteMap={...drums,bass:pitched(source.bass,rate,start,end,settings,true),
-    melody:pitched(source.other,rate,start,end,settings,false,texture),
-    vocals:stemEnergy(source.vocals,rate,start,end)>=VOCAL_ENERGY_FLOOR ? pitched(source.vocals,rate,start,end,settings,false,{}) : []};
+    melody:pitched(accompaniment,rate,start,end,settings,false,texture),
+    vocals:activity.length ? pitched(source.vocals,rate,start,end,{...settings,melodyMinMidi:40,melodyMaxMidi:87,maxVoices:1},false)
+      .filter(n=>activity.some(r=>n.start+n.duration>r.start && n.start<r.start+r.duration)) : []};
   const lanes=TRANSCRIPTION_LANES.map(base=>{
     const notes=noteMap[base.id].flatMap(n=>{
       const uncertain=n.confidence<settings.confidenceFloor;
@@ -419,7 +415,8 @@ export function transcribeSegmentPCM(source, start, end, index, inputSettings = 
     });
     const suggestions=timbreSuggestions(base.id,notes,texture);
     return {...base,instrument:base.id==='melody'?settings.melodyInstrument:base.instrument,
-      confidence:ms(mean(notes.map(n=>n.confidence))),notes,suggestions};
+      confidence:ms(mean(notes.map(n=>n.confidence))),notes,suggestions,
+      ...(base.id==='vocals'?{activity,hidden:true}:{})};
   });
   return {index,start:ms(start),end:ms(end),settings,lanes};
 }
@@ -436,7 +433,9 @@ export function transcribePCM(source, input = {}) {
     segments.push(transcribeSegmentPCM(source,start,end,index,input.settings));
     input.onProgress?.({phase:'transcribe',progress:(index+1)/count,segmentIndex:index});
   }
-  return {duration:ms(duration),segmentSeconds,segments,hasStemAudio:true,
+  const hits=segments.flatMap(s=>s.lanes.filter(l=>l.role==='drums').flatMap(l=>l.notes.map(n=>({...n,lane:l.id}))));
+  const tempo=estimateTempo(hits,{duration});
+  return {duration:ms(duration),segmentSeconds,segments,hasStemAudio:true,tempo,bpm:tempo?.bpm,
     warnings:['Estimated pitches and hits, not independent isolated instruments. Overlapping sounds, bends, reverberation and bleed can cause missing or extra notes.','Stem audio stays local. Redo requires the original separation data.']};
 }
 

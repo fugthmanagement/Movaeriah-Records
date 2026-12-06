@@ -17,7 +17,14 @@ export function readScore(input){
     if(!Number.isFinite(n.start)||n.start<s.start-.005||n.start>=s.end||!Number.isFinite(n.duration)||n.duration<=0||!Number.isInteger(n.pitch)||n.pitch<0||n.pitch>127||!Number.isFinite(n.velocity))throw Error('A note in this sheet is out of range.');
     return {start:Math.max(s.start,n.start),duration:Math.min(n.duration,s.end-n.start),pitch:n.pitch,velocity:limit(n.velocity,0,1),confidence:Number.isFinite(n.confidence)?limit(n.confidence,0,1):undefined};
    });
-   return {id,label:clean(l.label)||id,instrument:clean(l.instrument,30)||id,confidence:Number.isFinite(l.confidence)?limit(l.confidence,0,1):undefined,...(l.hidden===true?{hidden:true}:{}),notes};
+   const activity=id==='vocals'&&Array.isArray(l.activity)?l.activity.slice(0,150).flatMap(r=>{
+    if(!Number.isFinite(r?.start)||!Number.isFinite(r?.duration)||r.start<s.start-.005||r.start>=s.end||r.duration<=0)return [];
+    const start=Math.max(s.start,r.start);
+    return [{start,duration:Math.min(r.duration,s.end-start)}];
+   }):undefined;
+   return {id,label:clean(l.label)||id,instrument:id==='vocals'?'voice':clean(l.instrument,30)||id,
+    confidence:Number.isFinite(l.confidence)?limit(l.confidence,0,1):undefined,
+    ...(typeof l.hidden==='boolean'?{hidden:l.hidden}:{}),...(activity?{activity}:{}),notes};
   });
   return {id:'segment:'+i,start:s.start,end:s.end,lanes,kept:s.kept===true};
  });
