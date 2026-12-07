@@ -20,7 +20,8 @@
 <div id="rebuild-results" hidden class="stack">
 <div class="card stack"><div class="title"><h3>5-second comparison</h3><span id="clip-label" class="muted"></span></div>
 <div id="windows" class="chips" aria-label="5-second windows"></div><div class="row"><button id="play-original">▶ Original 5s</button><button id="play-close-mix" hidden>▶ Mix 5s</button><button id="play-rebuilt" class="primary">▶ Rebuilt 5s</button><button id="play-all">▶ Full rebuild</button><button id="stop">Stop</button><button id="keep">Keep this 5s</button></div>
-<div class="row"><label>Redo this window<select id="retry-mode"><option value="balanced">Balanced</option><option value="strict">Fewer false notes</option><option value="sensitive">Catch more detail</option></select></label><button id="retry">Not close · Redo this 5s</button></div>
+<div class="row"><label>Redo this window<select id="retry-mode"><option value="balanced">Balanced</option><option value="strict">Fewer false notes</option><option value="sensitive">Catch more detail</option></select></label><button id="retry">Not close · Redo this 5s</button><button id="retry-learn">Reference-guided retry</button></div>
+<p id="fit-report" class="muted" role="status">Reference-fit scoring runs locally against the loaded source and the editable note map. It guides retries. A/B listening decides the final mix.</p>
 <p id="clip-status" class="status" role="status"></p><progress id="play-position" max="1" value="0" aria-label="Playback progress"></progress></div>
 <div id="source-mixer" class="card stack" hidden>
 <div class="title"><h3>Stem mix</h3><span class="muted" id="mix-scope-label"></span></div>

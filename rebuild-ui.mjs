@@ -4,6 +4,7 @@ import { wave } from './audio.js';
 import { SOURCE_ROLES, alignSuppliedScore } from './rebuild-source-stems.mjs';
 import { MIX_RATE, mixDefaults, mixSettings, mixDb, dbToGain, guardMixPeak } from './rebuild-mixer.mjs';
 import { createRebuildJobStore, classifyLocalRebuild, normalizeAnalysisSpan, REBUILD_AUDIO_LIMIT } from './rebuild-jobs.mjs';
+import { chooseRetry, learnRetry, referenceFit } from './rebuild-evaluator.mjs';
 
 const $=id=>document.getElementById(id), status=t=>{$('status').textContent=t;}, clipStatus=t=>{$('clip-status').textContent=t;};
 const node=(name,txt)=>{const n=document.createElement(name);if(txt!=null)n.textContent=txt;return n;};
@@ -13,7 +14,7 @@ const labelTime=x=>clock(x)+(x%1?'.'+Math.round((x%1)*10)%10:'');
 const fallbackNames=Object.fromEntries(recordedInstruments.map(x=>[x.id,x.label]));
 const allowedIds=Object.keys(fallbackNames);
 let file, fileURL, decodedPromise, revision=0, ctx, bankCache, task, trackSeconds=0, bpm, manualBpm, segments=[], selectedId,
-    currentPlayback, operation=0, remixed, selectedForNew=new Set(), lanePlan=new Map(), sessionTitle='Genesis rebuild';
+    currentPlayback, operation=0, remixed, selectedForNew=new Set(), lanePlan=new Map(), sessionTitle='Genesis rebuild', retryPolicy={}, fitBySegment=new Map();
 const analysedWindows=new Map();
 const initialMix=()=>({drums:'source',bass:'source',other:'source',vocals:'off'});
 const groupName={drums:'Drums',bass:'Bass',other:'Accompaniment',vocals:'Vocals'};
@@ -43,7 +44,7 @@ function localStatus(message){
 function persistentSnapshot(){
  return {
   title:sessionTitle, trackSeconds, bpm, manualBpm, directSourceRoles, mixModes, mixLevels, segments, selectedId, selectedForNew:[...selectedForNew],
-  lanePlan:[...lanePlan], windows:[...analysedWindows].map(([offset,state])=>[offset,{duration:state.duration,
+  lanePlan:[...lanePlan], retryPolicy, fitBySegment:[...fitBySegment], windows:[...analysedWindows].map(([offset,state])=>[offset,{duration:state.duration,
    segmentSeconds:state.segmentSeconds,bpm:state.bpm,tempo:state.tempo,segments:state.segments,warnings:state.warnings}]),
   remixed, span:analysisSpan(), settings:analysisChoices(), offset:Number($('window').value)||0, sourceName:$('source-label').dataset.name||null,
   ...(importedPack?{importedPack}:{}),
@@ -116,7 +117,7 @@ function restoreState(saved){
  mixLevels=mixSettings(state.mixLevels,!!directSourceRoles);
  segments=Array.isArray(state.segments)?state.segments:[];
  selectedId=state.selectedId;selectedForNew=new Set(state.selectedForNew??[]);
- lanePlan=new Map(state.lanePlan??[]);remixed=state.remixed;
+ lanePlan=new Map(state.lanePlan??[]);retryPolicy=state.retryPolicy&&typeof state.retryPolicy==='object'?state.retryPolicy:{};fitBySegment=new Map(state.fitBySegment??[]);remixed=state.remixed;
  for(const [key,origin] of state.windows??[])analysedWindows.set(typeof key==='number'?windowKey(key,60):key,origin);
  if($('analysis-span'))$('analysis-span').value=localPending?.span??state.span??60;
  restoreChoices(localPending?.settings??state.settings);
@@ -347,7 +348,7 @@ $('original').addEventListener('play',()=>{
 });
 function clearWork(){
  directSourceRoles=null;mixModes=initialMix();mixLevels=mixDefaults();
- stop();abandonStem();segments=[];analysedWindows.clear();selectedId=undefined;bpm=undefined;manualBpm=undefined;remixed=undefined;
+ stop();abandonStem();segments=[];analysedWindows.clear();fitBySegment.clear();retryPolicy={};selectedId=undefined;bpm=undefined;manualBpm=undefined;remixed=undefined;
  selectedForNew=new Set();lanePlan=new Map();
  $('new-result').hidden=true;drawAll();
 }
@@ -623,6 +624,7 @@ function drawNotes(){
  root.append(node('p','Each row: instrument, start within window (seconds), MIDI pitch, duration (seconds).'),...cards,tools);
 }
 $('note-details').ontoggle=drawNotes;
+async function refreshReferenceFit(segment){const output=$('fit-report');if(!segment?.origin||!file){if(output)output.textContent='Load original audio to score the reconstructed note map.';return null;}try{const pcm=await sourcePCM(file,{aborted:false});const fit=referenceFit(pcm,segment);fitBySegment.set(segment.id,fit);if(segmentsById()?.id===segment.id&&output){const metrics=fit.metrics;output.textContent='Reference fit '+fit.score+'/100 · '+fit.confidence+'% confidence · timing '+metrics.timing+' · density '+metrics.density+' · energy '+metrics.energy+' · register '+metrics.register+'. '+fit.summary;}return fit;}catch(error){if(segmentsById()?.id===segment.id&&output)output.textContent='Reference fit is unavailable for this source. '+errorText(error);return null;}}
 function choose(s){
  selectedId=s.id;
  for(const button of $('windows').children)button.setAttribute('aria-pressed',String(button.dataset.id===s.id));
@@ -631,7 +633,7 @@ function choose(s){
  $('play-original').disabled=!file;
  stemRow.hidden=!s.origin;
  $('retry').disabled=Boolean(task)||!s.origin;
- updateTempo(s);drawRoll($('roll'),s);drawNotes();drawNewWindows();drawStemMixer(s);
+ updateTempo(s);drawRoll($('roll'),s);drawNotes();drawNewWindows();drawStemMixer(s);void refreshReferenceFit(s);
 }
 function drawAll(){
  $('rebuild-results').hidden=!segments.length;
@@ -651,7 +653,7 @@ $('keep').onclick=()=>{
  if(s.kept)selectedForNew.add(s.id);else selectedForNew.delete(s.id);
  drawAll();queueLocalSave();clipStatus(s.kept?'Kept. This window is selected for New Beat and will not be overwritten by a new pass.':'Not marked to keep.');
 };
-async function retrySegment(s,mode=$('retry-mode').value,settings=analysisChoices()){
+async function retrySegment(s,mode=$('retry-mode').value,settings=analysisChoices(),learnedPlan){
  if(!s?.origin||task)return;
  if(s.kept){clipStatus('Unkeep this window first so the approved version stays safe.');return;}
  const origin=s.origin, abort=new AbortController(),stamp=revision,
@@ -688,8 +690,11 @@ async function retrySegment(s,mode=$('retry-mode').value,settings=analysisChoice
   analysedWindows.set(key,next);
   s.retries=attempt+1;
   s.lanes=raw.lanes.map(l=>({...l,...(l.activity?{activity:l.activity.map(r=>({...r,start:r.start+origin.offset}))}:{}),notes:l.notes.map(n=>({...n,start:n.start+origin.offset}))}));
-  drawAll();await saveLocal('ready',null);
-  clipStatus('Only '+clock(s.start)+' – '+clock(s.end)+' was re-estimated. Neighboring windows are unchanged.'+detail);
+  drawAll();
+  const afterFit=await refreshReferenceFit(s);
+  if(learnedPlan&&afterFit){retryPolicy=learnRetry(retryPolicy,learnedPlan,learnedPlan.before,afterFit);queueLocalSave();}
+  await saveLocal('ready',null);
+  clipStatus('Only '+clock(s.start)+' – '+clock(s.end)+' was re-estimated. Neighboring windows are unchanged.'+detail+(learnedPlan&&afterFit?' Retry learning recorded from the reference-fit change.':'');
   status('Window re-estimated. Compare Original and Rebuilt again.');
  }catch(e){if(stamp===revision){
   if(!exiting)await saveLocal(abort.signal.aborted?'ready':'failed',abort.signal.aborted?null:pending);
@@ -697,6 +702,7 @@ async function retrySegment(s,mode=$('retry-mode').value,settings=analysisChoice
  }}finally{if(task===abort){task=undefined;working(false);$('progress').hidden=true;}}
 }
 $('retry').onclick=()=>void inLocalJob(()=>retrySegment(segmentsById())).catch(e=>clipStatus(errorText(e)));
+$('retry-learn').onclick=()=>void inLocalJob(async()=>{const segment=segmentsById();if(!segment)return;const before=await refreshReferenceFit(segment);if(!before){clipStatus('Load the source audio before running a reference-guided retry.');return;}const plan=chooseRetry(retryPolicy,before,segment.retries||0);$('retry-mode').value=plan.mode;clipStatus('Recommended retry: '+plan.id+' · '+plan.reason);await retrySegment(segment,plan.mode,{...analysisChoices(),...plan.settings},{...plan,before});}).catch(e=>clipStatus(errorText(e)));
 
 function activeEvents(items,from,to,include=()=>true){
  const events=[];
