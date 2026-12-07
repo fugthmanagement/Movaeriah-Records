@@ -33,7 +33,30 @@ export function readScore(input){
 export function makeScore(title,segments,bpm){return readScore({format:SCORE_TYPE,version:1,title,segments:[...segments].sort((a,b)=>a.start-b.start),bpm});}
 const seeded=seed=>{let x=seed|0;return()=>{x^=x<<13;x^=x>>>17;x^=x<<5;return (x>>>0)/4294967296;};};
 const drumAnchors=new Set(['kick','snare']);
-export function remixSegments(segments,{seed=1,strength='medium',bpm,previous}={}){
+const drumIds=new Set(['kick','snare','clap','hat','openhat','rim','perc']);
+export function isAccompanimentLane(lane){
+ return lane.id!=='vocals'&&lane.role!=='vocals'&&lane.role!=='drums'&&lane.role!=='bass'&&lane.id!=='bass'&&!drumIds.has(lane.id)&&!lane.instrument?.startsWith('bass');
+}
+function validSource(s){
+ const o=s.source;
+ return o&&Number.isFinite(o.offset)&&Number.isFinite(o.start)&&o.start>=o.offset&&[15,30,60].includes(o.span);
+}
+export function variationSourcePlan(segments){
+ const ranges=[];
+ for(const s of segments){
+  if(!validSource(s))continue;
+  const {offset,start,span}=s.source, at=s.start,duration=s.end-s.start,pos=start-offset;
+  if(duration<=0)continue;
+  const previous=ranges.at(-1);
+  if(previous&&previous.offset===offset&&previous.span===span&&
+   Math.abs(previous.at+previous.duration-at)<.003&&Math.abs(previous.pos+previous.duration-pos)<.003){
+   previous.duration=s.end-previous.at;
+  }else ranges.push({offset,span,at,pos,duration});
+ }
+ return ranges;
+}
+
+export function remixSegments(segments,{seed=1,strength='medium',bpm,previous,preserveAccompaniment=false}={}){
  if(!segments.length)throw Error('Select at least one 5-second window.');
  const rng=seeded(seed||1),step=Number.isFinite(bpm)?15/limit(bpm,55,190):.12,weight={light:.2,medium:.45,strong:.68}[strength]??.45;
  let time=0,moved=0;
@@ -41,6 +64,7 @@ export function remixSegments(segments,{seed=1,strength='medium',bpm,previous}={
   const length=s.end-s.start,begin=time;time+=length;
   const anchors=s.lanes.filter(l=>drumAnchors.has(l.id)).flatMap(l=>l.notes).map(n=>n.start-s.start);
   const lanes=s.lanes.map(l=>{
+   if(preserveAccompaniment&&s.origin&&isAccompanimentLane(l))return {...l,notes:l.notes.map(n=>({...n,start:begin+n.start-s.start}))};
    const groups=[];
    for(const n of [...l.notes].sort((a,b)=>a.start-b.start)){
     const at=limit(n.start-s.start,0,Math.max(0,length-.02));
@@ -59,17 +83,17 @@ export function remixSegments(segments,{seed=1,strength='medium',bpm,previous}={
       if(proposal>=0&&proposal<length-.02&&Math.abs(proposal-pos)>.018&&(!['bass'].includes(l.id)||!anchors.some(a=>Math.abs(a-proposal)<.025))){pos=proposal;moved++;}
     }
     lastTime=pos;
-    return g.notes.map(n=>({...n,start:begin+pos,duration:Math.max(.018,Math.min(n.duration,next-pos-.012,length-pos))}));
+    return g.notes.map(n=>({...n,start:begin+pos,duration:Math.max(.018,Math.min(n.duration,drumIds.has(l.id)||l.role==='drums'?Math.max(.018,next-pos-.012):Infinity,length-pos))}));
    });
    return {...l,notes};
   });
-  return {id:'new:'+index,start:begin,end:time,lanes};
+  return {id:'new:'+index,start:begin,end:time,lanes,...(s.origin?{source:{offset:s.origin.offset,span:s.origin.span??60,start:s.start}}:{})};
  });
  // A restrained offset produces a new take even if all detected notes were anchors.
  const signature=xs=>JSON.stringify(xs.flatMap(s=>s.lanes.flatMap(l=>l.notes.map(n=>Math.round(n.start*1000)))));
  if(!moved||previous&&signature(copies)===signature(previous)){
   for(const s of copies){
-   const lane=s.lanes.find(l=>l.notes.some(n=>s.end-n.start>.12));if(!lane)continue;
+   const lane=s.lanes.find(l=>(!preserveAccompaniment||!s.source||!isAccompanimentLane(l))&&l.notes.some(n=>s.end-n.start>.12));if(!lane)continue;
    const group=lane.notes[0], at=group.start,delta=.034+(Math.abs(seed)%7)*.01;
    for(const n of lane.notes.filter(x=>Math.abs(x.start-at)<.03)){n.start=Math.min(n.start+delta,s.end-.024);n.duration=Math.min(n.duration,s.end-n.start);}
    moved++;break;

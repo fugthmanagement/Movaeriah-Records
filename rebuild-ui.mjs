@@ -1,4 +1,4 @@
-import { clock, readScore, makeScore, remixSegments } from './rebuild-logic.mjs';
+import { clock, readScore, makeScore, remixSegments, variationSourcePlan, isAccompanimentLane } from './rebuild-logic.mjs';
 import { recordedInstruments, resolveLanePatch } from './sample-instruments.mjs';
 import { wave } from './audio.js';
 import { SOURCE_ROLES, alignSuppliedScore } from './rebuild-source-stems.mjs';
@@ -46,7 +46,7 @@ function persistentSnapshot(){
   title:sessionTitle, trackSeconds, bpm, manualBpm, directSourceRoles, mixModes, mixLevels, segments, selectedId, selectedForNew:[...selectedForNew],
   lanePlan:[...lanePlan], retryPolicy, fitBySegment:[...fitBySegment], windows:[...analysedWindows].map(([offset,state])=>[offset,{duration:state.duration,
    segmentSeconds:state.segmentSeconds,bpm:state.bpm,tempo:state.tempo,segments:state.segments,warnings:state.warnings}]),
-  remixed, span:analysisSpan(), settings:analysisChoices(), offset:Number($('window').value)||0, sourceName:$('source-label').dataset.name||null,
+  remixed, variationTone:$('variation-tone').value, span:analysisSpan(), settings:analysisChoices(), offset:Number($('window').value)||0, sourceName:$('source-label').dataset.name||null,
   ...(importedPack?{importedPack}:{}),
  };
 }
@@ -128,9 +128,10 @@ function restoreState(saved){
  }
  if(state.importedPack?.scores?.length>1){importedPack=state.importedPack;drawImportPack();}
  drawAll();
+ if(['auto','violin','notes'].includes(state.variationTone))$('variation-tone').value=state.variationTone;
  if(remixed?.segments?.length){
   $('new-result').hidden=false;$('variation-info').textContent=clock(remixed.duration)+' · recovered variation';
-  drawRoll($('new-roll'),remixed.segments[0]);
+  drawRoll($('new-roll'),remixed.segments[0]);updateVariationSound();
  }
  const resume=classifyLocalRebuild(saved)==='resume';
  localStatus(resume?'Local work is paused. Resume the saved step here; an unfinished separation restarts only that window.':
@@ -719,13 +720,13 @@ async function retrySegment(s,mode=$('retry-mode').value,settings=analysisChoice
 $('retry').onclick=()=>void inLocalJob(()=>retrySegment(segmentsById())).catch(e=>clipStatus(errorText(e)));
 $('retry-learn').onclick=()=>void inLocalJob(async()=>{const segment=segmentsById(),stamp=revision;if(!segment||task||segment.kept)return;const before=await refreshReferenceFit(segment);if(stamp!==revision||segment!==segmentsById())return;if(!before){clipStatus('Load the source audio before running a reference-guided retry.');return;}const plan=chooseRetry(retryPolicy,before,segment.retries||0);$('retry-mode').value=plan.mode;clipStatus('Recommended retry: '+plan.id+' · '+plan.reason);await retrySegment(segment,plan.mode,{...analysisChoices(),...plan.settings},{...plan,before});}).catch(e=>clipStatus(errorText(e)));
 
-function activeEvents(items,from,to,include=()=>true){
+function activeEvents(items,from,to,include=()=>true,patchFor=(l,id)=>id){
  const events=[];
  for(const s of items)for(const lane of s.lanes){
-  const plan=setting(lane);if(lane.id==='vocals'||!plan.enabled||!include(lane))continue;
+  const plan=setting(lane);if(lane.id==='vocals'||!plan.enabled||!include(lane,s))continue;
   for(const n of lane.notes)if(n.start>=from-.002&&n.start<to&&n.velocity>0){
    const start=Math.max(from,n.start);
-   events.push({id:plan.id,role:laneRole(lane),at:start-from,duration:Math.min(n.start+n.duration,to)-start,pitch:n.pitch,velocity:n.velocity});
+   events.push({id:patchFor(lane,plan.id),role:laneRole(lane),at:start-from,duration:Math.min(n.start+n.duration,to)-start,pitch:n.pitch,velocity:n.velocity});
   }
  }
  return events;
@@ -1005,9 +1006,10 @@ $('import-score').onchange=async()=>{
  }catch(e){status(errorText(e));}
 };
 
+function hasVariationSource(s){return Boolean(s?.origin&&(!directSourceRoles||directSourceRoles.includes('other')));}
 function drawNewWindows(){
  const root=$('new-windows');
- const choices=segments.filter(s=>s.lanes.some(l=>l.id!=='vocals'&&l.notes.length>0));
+ const choices=segments.filter(s=>hasVariationSource(s)||s.lanes.some(l=>l.id!=='vocals'&&l.notes.length>0));
  root.replaceChildren(...choices.map(s=>{
   const label=node('label'), flag=node('input');flag.type='checkbox';flag.checked=selectedForNew.has(s.id);
   flag.onchange=()=>{if(flag.checked)selectedForNew.add(s.id);else selectedForNew.delete(s.id);queueLocalSave();};
@@ -1016,20 +1018,26 @@ function drawNewWindows(){
 }
 $('make-new').onclick=()=>{
  const chosen=segments.filter(s=>selectedForNew.has(s.id));
- if(!chosen.length&&segmentsById())chosen.push(segmentsById());
+ if(!chosen.length){
+  const active=segmentsById();
+  if(active?.origin)chosen.push(...segments.filter(s=>s.origin?.offset===active.origin.offset&&s.origin?.span===active.origin.span));
+  else if(active)chosen.push(active);
+ }
  if(!chosen.length)return;
  const filtered=chosen.map(s=>({...s,lanes:s.lanes.filter(l=>l.id!=='vocals'&&setting(l).enabled)}));
- if(!filtered.some(s=>s.lanes.some(l=>l.notes.length))){
+ const preserveAccompaniment=$('variation-tone').value==='auto'&&filtered.some(hasVariationSource);
+ if(!preserveAccompaniment&&!filtered.some(s=>s.lanes.some(l=>l.notes.length))){
   $('new-result').hidden=false;$('variation-info').textContent='Select a window with at least one enabled instrument.';return;
  }
  const seed=crypto.getRandomValues(new Uint32Array(1))[0]||1;
- remixed=remixSegments(filtered,{seed,bpm:manualBpm??bpm,strength:$('variation').value,previous:remixed?.segments});
+ remixed=remixSegments(filtered,{seed,bpm:manualBpm??bpm,strength:$('variation').value,previous:remixed?.segments,preserveAccompaniment});
  $('new-result').hidden=false;
  $('variation-info').textContent=clock(remixed.duration)+' · '+remixed.moved+' timing moves · source pitches retained';
- drawRoll($('new-roll'),remixed.segments[0]);queueLocalSave();
- playback(remixed.segments,0,remixed.duration, t=>{$('variation-info').textContent=clock(remixed.duration)+' · '+remixed.moved+' timing moves · '+t;});
+ drawRoll($('new-roll'),remixed.segments[0]);updateVariationSound();queueLocalSave();
+ void playVariation();
 };
-$('play-new').onclick=()=>{if(remixed)playback(remixed.segments,0,remixed.duration,t=>{$('variation-info').textContent=t;});};
+$('play-new').onclick=()=>void playVariation();
+$('variation-tone').onchange=()=>{stop();updateVariationSound();queueLocalSave();if(remixed)void playVariation();};
 $('export-new').onclick=()=>{try{if(remixed)exportScore(sessionTitle+' · variation',remixed.segments);}catch(e){$('variation-info').textContent=errorText(e);}};
 let beatToShare;
 function openArtistShare(beat,description){
@@ -1069,27 +1077,83 @@ $('artist-send').onclick=async()=>{
  }catch(e){$('artist-status').textContent=errorText(e);}
  finally{btn.disabled=false;}
 };
+function variationMode(take){
+ const selected=$('variation-tone').value;
+ if(selected==='auto')return (!directSourceRoles||directSourceRoles.includes('other'))&&variationSourcePlan(take.segments).length?'source':'notes';
+ return selected;
+}
+function updateVariationSound(){
+ if(!remixed)return;
+ const mode=variationMode(remixed);
+ $('variation-sound').textContent=mode==='source'?
+  'Source accompaniment: plays its actual recording over the new rhythm. The note sheet is still an editable estimate.':
+  mode==='violin'?'Recorded violin: estimated melody pitches drive bowed violin samples, not the original recording.':
+  'Edited notes: instrument samples play the note sheet. For an older saved variation, create a new beat to include its available source accompaniment.';
+}
+async function renderVariation(take,mode,token){
+ const useSource=mode==='source',rate=useSource?MIX_RATE:22050;
+ if(!Number.isFinite(take.duration)||take.duration<=0||take.duration>180)throw Error('Select up to three minutes of windows for this local render.');
+ const Offline=window.OfflineAudioContext||window.webkitOfflineAudioContext;
+ if(!Offline)throw Error('This browser cannot render audio locally.');
+ const offline=new Offline(2,Math.ceil(rate*(take.duration+.08)),rate);
+ const ranges=useSource?variationSourcePlan(take.segments):[];
+ const centres=new Set();
+ for(const s of take.segments)if(ranges.some(r=>r.at<=s.start+.002&&r.at+r.duration>=s.end-.002))centres.add(s);
+ const patch=(lane,id)=>mode==='violin'&&isAccompanimentLane(lane)?'violin':id;
+ const events=activeEvents(take.segments,0,take.duration,(lane,s)=>!centres.has(s)||!isAccompanimentLane(lane),patch);
+ const ids=[...new Set(events.map(e=>e.id))],sampler=await audioModule();
+ const gain=offline.createGain(),sourceGain=offline.createGain();
+ gain.gain.value=.68;gain.connect(offline.destination);
+ sourceGain.gain.value=.87;sourceGain.connect(offline.destination);
+ const cached=new Map();
+ for(const range of ranges){
+  const key=windowKey(range.offset,range.span);
+  if(!cached.has(key))cached.set(key,readStemBuffers(offline,range,['other']));
+ }
+ const bank=ids.length?await sampler.loadInstrumentSamples(offline,{ids}):null;
+ let sourceCount=0;
+ for(const range of ranges){
+  const [pcm]=await cached.get(windowKey(range.offset,range.span));
+  if(token!==operation)return null;
+  if(!pcm||pcm.duration+0.05<range.pos+range.duration)throw Error('The original accompaniment isn’t stored for one of these windows. Rebuild it again, or choose Recorded bowed violin to use notes.');
+  sourceCount+=scheduleStem(offline,sourceGain,pcm,range.at,range.pos,range.duration).length;
+ }
+ if(!sourceCount&&!events.length)throw Error('No enabled audio or notes for this variation.');
+ if(token!==operation)return null;
+ if(bank)for(const e of events)sampler.scheduleSampleHit(offline,bank,e.id,{at:e.at,velocity:e.velocity,note:e.pitch,gate:e.duration,destination:gain});
+ const audio=await offline.startRendering();
+ if(token!==operation)return null;
+ guardMixPeak(audio);return audio;
+}
+async function playVariation(){
+ if(!remixed)return;
+ stop();const token=operation,take=remixed,mode=variationMode(take);
+ const change=t=>{$('variation-info').textContent=t;};
+ try{
+  const live=await ensureAudio();
+  if(token!==operation)return;
+  change('Preparing the variation…');updateVariationSound();
+  const audio=await renderVariation(take,mode,token);
+  if(!audio||token!==operation||take!==remixed)return;
+  const at=live.currentTime+.03,player=live.createBufferSource();
+  player.buffer=audio;player.connect(live.destination);player.onended=()=>player.disconnect();player.start(at);
+  currentPlayback={type:'rebuild',sources:[player],start:at,duration:audio.duration,context:live};
+  change(clock(take.duration)+' · '+take.moved+' timing moves · '+(mode==='source'?'Playing original accompaniment with the new rhythm.':mode==='violin'?'Playing recorded bowed violin samples.':'Playing with recorded samples.'));
+ }catch(e){if(token===operation)change(errorText(e));}
+}
 async function exportVariation(artist=false){
  if(!remixed)return;
- const take=remixed,stamp=revision;
+ stop();const token=operation,take=remixed,mode=variationMode(take);
  const button=$(artist?'market-new':'export-new-wav');button.disabled=true;
  const change=t=>{$('variation-info').textContent=t;};
  try{
-  const events=activeEvents(take.segments,0,take.duration);
-  if(!events.length)throw Error('No enabled instrument notes to render.');
-  const Offline=window.OfflineAudioContext||window.webkitOfflineAudioContext, rate=22050;
-  const offline=new Offline(2,Math.ceil(rate*(take.duration+.3)),rate);
-  const sampler=await audioModule(), ids=[...new Set(events.map(e=>e.id))];
   change('Rendering the variation to WAV…');
-  const bank=await sampler.loadInstrumentSamples(offline,{ids});
-  const gain=offline.createGain();gain.gain.value=.68;gain.connect(offline.destination);
-  for(const e of events)sampler.scheduleSampleHit(offline,bank,e.id,{at:e.at,velocity:e.velocity,note:e.pitch,gate:e.duration,destination:gain});
-  const audio=await offline.startRendering();if(stamp!==revision||take!==remixed)return;
-  guardMixPeak(audio);
+  const audio=await renderVariation(take,mode,token);
+  if(!audio||token!==operation||take!==remixed)return;
   const wav=wave(audio);
-  if(artist){openArtistShare({wav,bpm:manualBpm??bpm,duration:take.duration},'New Beat · recorded instrument render');change('Beat prepared for artist sharing.');}
+  if(artist){openArtistShare({wav,bpm:manualBpm??bpm,duration:take.duration},mode==='source'?'New Beat · includes the original accompaniment recording':'New Beat · recorded instrument render');change('Beat prepared for artist sharing.');}
   else{saveBlob(wav,'movaeriah-genesis-variation.wav');change('Variation WAV downloaded.');}
- }catch(e){change(errorText(e));}finally{button.disabled=false;}
+ }catch(e){if(token===operation)change(errorText(e));}finally{button.disabled=false;}
 }
 $('export-new-wav').onclick=()=>void exportVariation();
 $('market-new').onclick=()=>void exportVariation(true);

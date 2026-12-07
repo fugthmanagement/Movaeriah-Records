@@ -10,7 +10,7 @@ const round=(v,n=0)=>Math.round(v*10**n)/10**n;
 const bounded=(v,lo,hi)=>Number.isFinite(v)?Math.min(hi,Math.max(lo,v)):null;
 const duration=v=>bounded(v,0,1805);
 const RETRY_MODES=['balanced','strict','snare-focus','keep','soften','skip'];
-const TONES=new Set(['kick','snare','clap','hat','openhat','rim','perc','bass','bass-deep','bass-bright','808','piano','epiano','organ','guitar','strings','pad','bells','synth','mallet','snare-rim','snare-room','flute','sax','brass','pluck','voice']);
+const TONES=new Set(['kick','snare','clap','hat','openhat','rim','perc','bass','bass-deep','bass-bright','808','piano','epiano','organ','guitar','violin','strings','pad','bells','synth','mallet','snare-rim','snare-room','flute','sax','brass','pluck','voice']);
 const lanerole=l=>l?.id==='vocals'||l?.role==='vocals'?'vocals':
  ['kick','snare','clap','hat','openhat','rim','perc'].includes(l?.id)||l?.role==='drums'?'drums':
  l?.id==='bass'||l?.role==='bass'||l?.instrument?.startsWith('bass')?'bass':'accompaniment';

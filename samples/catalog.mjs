@@ -433,6 +433,16 @@ export const patchDefinitions={
       "strings-c5"
     ]
   },
+  "violin": {
+    "label": "Recorded bowed violin section",
+    "kind": "pitched",
+    "root": 79,
+    "level": 0.59,
+    "maxGate": 1.7,
+    "attack": 0.026,
+    "release": 0.12,
+    "files": ["strings-g4", "strings-c5"]
+  },
   "guitar": {
     "label": "Recorded Spanish nylon-string guitar",
     "kind": "pitched",

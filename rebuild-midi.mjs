@@ -13,7 +13,7 @@ const pitches = Object.freeze({
 // portable approximations, not as claims about the source instrument.
 const programs = Object.freeze({
   piano:0, bass:38, 'bass-deep':38, 'bass-bright':39, pluck:112, pad:89,
-  guitar:24, sax:66, synth:80, mallet:12, bells:14
+  violin:40, guitar:24, sax:66, synth:80, mallet:12, bells:14
 });
 const bytes16 = n => [(n >>> 8) & 255, n & 255];
 const bytes32 = n => [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];

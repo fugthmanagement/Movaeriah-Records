@@ -23,25 +23,26 @@ test('splitting moves notes exactly: nothing is added, dropped, duplicated or ch
   assert.deepEqual(out.map(key).sort(), input.map(key).sort());
 });
 
-test('too little evidence stays one uncertain lane instead of being relabelled', () => {
+test('sparse excerpts still distinguish held notes but do not over-label short notes', () => {
   const few = sample().slice(0, MIN_NOTES_TO_SPLIT - 1);
   const g = splitAccompaniment(few);
-  assert.equal(g['melody-sustained'].length + g['melody-high'].length, 0);
-  assert.equal(g.melody.length, few.length);
+  assert.equal(g['melody-sustained'].length, 3);
+  assert.equal(g['melody-high'].length, 0);
+  assert.equal(g.melody.length, few.length-3);
   assert.deepEqual(splitAccompaniment([]), { 'melody-sustained': [], 'melody-high': [], melody: [] });
 });
 
-test('a lone long note is not called a chord, and a long high note is not a bell', () => {
+test('long solo notes belong to the sustained layer, not to a bell or a chord claim', () => {
   const notes = [n(0, 2, 60), n(2, .2, 62), n(2.4, .2, 64), n(2.8, .2, 65), n(3.2, .2, 67), n(3.6, 1, 90)];
   const g = splitAccompaniment(notes);
-  assert.equal(g['melody-sustained'].length, 0);
+  assert.deepEqual(g['melody-sustained'].map(x=>x.pitch), [60,90]);
   assert.equal(g['melody-high'].length, 0);
 });
 
 test('not every accompaniment note becomes piano; piano appears only as a labelled stand-in', () => {
   const lanes = applyAccompaniment([{ id: 'kick', notes: [] }, { id: 'melody', label: 'Pitched layer', instrument: 'piano', notes: [] }], sample());
   const patches = lanes.filter(l => l.id.startsWith('melody')).map(l => resolveLanePatch(l));
-  assert.ok(patches.includes('pad') && patches.includes('bells'));
+  assert.ok(patches.includes('pad') && !patches.includes('bells'));
   for (const l of lanes.filter(l => l.id.startsWith('melody'))) {
     assert.equal(l.uncertain, true);
     assert.match(l.evidence, /not identified|stand/i);
