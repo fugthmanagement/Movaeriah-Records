@@ -4,7 +4,7 @@ import { wave } from './audio.js';
 import { SOURCE_ROLES, alignSuppliedScore } from './rebuild-source-stems.mjs';
 import { MIX_RATE, mixDefaults, mixSettings, mixDb, dbToGain, guardMixPeak } from './rebuild-mixer.mjs';
 import { createRebuildJobStore, classifyLocalRebuild, normalizeAnalysisSpan, REBUILD_AUDIO_LIMIT } from './rebuild-jobs.mjs';
-import { chooseRetry, learnRetry, referenceFit } from './rebuild-evaluator.mjs';
+import { acceptReferenceRetry, chooseRetry, learnRetry, referenceFit } from './rebuild-evaluator.mjs';
 
 const $=id=>document.getElementById(id), status=t=>{$('status').textContent=t;}, clipStatus=t=>{$('clip-status').textContent=t;};
 const node=(name,txt)=>{const n=document.createElement(name);if(txt!=null)n.textContent=txt;return n;};
@@ -147,7 +147,7 @@ forgetButton.onclick=async()=>{
 resumeButton.onclick=()=>void inLocalJob(async()=>{
  const next=localPending;
  if(!next)return;
- if(next.kind==='redo'){const window=segments.find(s=>s.id===next.segmentId);if(window){choose(window);await retrySegment(window,next.mode,next.settings);}}
+ if(next.kind==='redo'){const window=segments.find(s=>s.id===next.segmentId);if(window){choose(window);await retrySegment(window,next.mode,next.settings,next.learnedPlan);}}
  else if(file&&trackSeconds>0){$('window').value=next.offset;await analyzeWindow(next.offset,{reuse:true,span:next.span,settings:next.settings});}
  else localStatus('The source is still loading. Try Resume after the duration appears.');
 }).catch(e=>localStatus(errorText(e)));
@@ -194,7 +194,7 @@ const enhancedBox=node('input'), enhancedLabel=node('label','Detailed pitch mode
 enhancedBox.type='checkbox';enhancedBox.checked=true;enhancedBox.id='enhanced-pitch';enhancedLabel.append(enhancedBox);analysisControls.append(enhancedLabel);
 enhancedBox.onchange=queueLocalSave;
 function analysisChoices(){return {drumProfile:drumProfile.value,uncertainNotes:uncertainNotes.value,enhancedPitch:enhancedBox.checked};}
-async function enhanceResult(result,stems,signal,offset=0,localSegments=result.segments){
+async function enhanceResult(result,stems,signal,offset=0,localSegments=result.segments,pitchFloor=.50){
  const blob=stems.find(x=>x.name==='other')?.blob;
  if(!blob)return {result,enhanced:false};
  const {refinePitchNotes}=await import('./rebuild-basic-pitch.mjs');
@@ -204,7 +204,7 @@ async function enhanceResult(result,stems,signal,offset=0,localSegments=result.s
  for(let at=offset;at<end-.13;at+=30){
   const found=await refinePitchNotes(blob,{signal,kind:'other',offset:at,duration:Math.min(30,end-at),
    onProgress:p=>progress({message:'Reading pitched notes with the detailed model…',progress:p})});
-  notes.push(...found.filter(n=>n.confidence>=.50).map(n=>({...n,start:n.start+at})));
+  notes.push(...found.filter(n=>n.confidence>=pitchFloor).map(n=>({...n,start:n.start+at})));
  }
  let enhanced=false;
  const replace=new Map(localSegments.map(s=>[s.index,s]));
@@ -456,6 +456,7 @@ function working(on){
  drumProfile.disabled=uncertainNotes.disabled=enhancedBox.disabled=on;
  $('window').disabled=on;
  $('retry').disabled=on||!segmentsById()?.origin;
+ $('retry-learn').disabled=on||!segmentsById()?.origin||!file||segmentsById()?.kept;
  if(on)resumeButton.disabled=true;else localStatus();
 }
 async function getWindowStems(src,offset,signal,{cached=true,span=analysisSpan()}={}){
@@ -624,7 +625,7 @@ function drawNotes(){
  root.append(node('p','Each row: instrument, start within window (seconds), MIDI pitch, duration (seconds).'),...cards,tools);
 }
 $('note-details').ontoggle=drawNotes;
-async function refreshReferenceFit(segment){const output=$('fit-report');if(!segment?.origin||!file){if(output)output.textContent='Load original audio to score the reconstructed note map.';return null;}try{const pcm=await sourcePCM(file,{aborted:false});const fit=referenceFit(pcm,segment);fitBySegment.set(segment.id,fit);if(segmentsById()?.id===segment.id&&output){const metrics=fit.metrics;output.textContent='Reference fit '+fit.score+'/100 · '+fit.confidence+'% confidence · timing '+metrics.timing+' · density '+metrics.density+' · energy '+metrics.energy+' · register '+metrics.register+'. '+fit.summary;}return fit;}catch(error){if(segmentsById()?.id===segment.id&&output)output.textContent='Reference fit is unavailable for this source. '+errorText(error);return null;}}
+async function refreshReferenceFit(segment){const stamp=revision,output=$('fit-report');if(!segment?.origin||!file){if(output)output.textContent='Load original audio to score the reconstructed note map.';return null;}try{const pcm=await sourcePCM(file,{aborted:false});if(stamp!==revision)return null;const fit=referenceFit(pcm,segment);fitBySegment.set(segment.id,fit);if(segmentsById()?.id===segment.id&&output){const metrics=fit.metrics;output.textContent='Reference fit '+fit.score+'/100 · '+fit.confidence+'% confidence · timing '+metrics.timing+' · density '+metrics.density+' · energy '+metrics.energy+' · register '+metrics.register+'. '+fit.summary;}return fit;}catch(error){if(stamp===revision&&segmentsById()?.id===segment.id&&output)output.textContent='Reference fit is unavailable for this source. '+errorText(error);return null;}}
 function choose(s){
  selectedId=s.id;
  for(const button of $('windows').children)button.setAttribute('aria-pressed',String(button.dataset.id===s.id));
@@ -633,6 +634,7 @@ function choose(s){
  $('play-original').disabled=!file;
  stemRow.hidden=!s.origin;
  $('retry').disabled=Boolean(task)||!s.origin;
+ $('retry-learn').disabled=Boolean(task)||!s.origin||!file||s.kept;
  updateTempo(s);drawRoll($('roll'),s);drawNotes();drawNewWindows();drawStemMixer(s);void refreshReferenceFit(s);
 }
 function drawAll(){
@@ -657,8 +659,9 @@ async function retrySegment(s,mode=$('retry-mode').value,settings=analysisChoice
  if(!s?.origin||task)return;
  if(s.kept){clipStatus('Unkeep this window first so the approved version stays safe.');return;}
  const origin=s.origin, abort=new AbortController(),stamp=revision,
-  pending={kind:'redo',offset:origin.offset,span:origin.span??60,segmentIndex:origin.index,segmentId:s.id,mode,settings},key=windowKey(origin.offset,pending.span);
+  pending={kind:'redo',offset:origin.offset,span:origin.span??60,segmentIndex:origin.index,segmentId:s.id,mode,settings,...(learnedPlan?{learnedPlan}:{})},key=windowKey(origin.offset,pending.span);
  let prior=analysedWindows.get(key);
+ if(learnedPlan)settings={...settings,...learnedPlan.settings};
  if(!prior){clipStatus('Rebuild the larger original window before retrying this 5s section.');return;}
  const attempt=s.retries||0,sense={balanced:[.53,.63,.44][attempt%3],strict:.2,sensitive:.84}[mode];
  task=abort;stop();working(true);await saveLocal('redoing',pending);
@@ -672,7 +675,7 @@ async function retrySegment(s,mode=$('retry-mode').value,settings=analysisChoice
   if(abort.signal.aborted)throw new DOMException('Cancelled','AbortError');
    analysedWindows.set(key,prior);
   }
-  let next=await redoTranscription(prior,origin.index,{...settings,sensitivity:sense,maxVoices:mode==='strict'?1:mode==='sensitive'?3:2},{signal:abort.signal,onProgress:progress});
+  let next=await redoTranscription(prior,origin.index,{...settings,sensitivity:learnedPlan?.settings?.sensitivity??sense,maxVoices:learnedPlan?.settings?.maxVoices??(mode==='strict'?1:mode==='sensitive'?3:2)},{signal:abort.signal,onProgress:progress});
   if(stamp!==revision)return;
   if(abort.signal.aborted)throw new DOMException('Cancelled','AbortError');
   let detail='';
@@ -680,29 +683,40 @@ async function retrySegment(s,mode=$('retry-mode').value,settings=analysisChoice
    const target=next.segments.find(x=>x.index===origin.index);
    const stems=await rememberedStems(origin.offset,pending.span);
    if(stems&&target)try{
-    const extra=await enhanceResult(next,stems,abort.signal,target.start,[target]);
+    const extra=await enhanceResult(next,stems,abort.signal,target.start,[target],learnedPlan?.settings?.confidenceFloor??.50);
     next=extra.result;detail=extra.enhanced?' Detailed pitch pass applied.':' The detailed model did not return usable pitches.';
    }catch(e){if(abort.signal.aborted)throw e;detail=' Detailed pitch was unavailable; kept the standard notes.';}
   }
   if(stamp!==revision||abort.signal.aborted)return;
   const raw=next.segments.find(x=>x.index===origin.index)??next.segments[origin.index];
   if(!raw)throw Error('The selected window could not be rebuilt.');
-  analysedWindows.set(key,next);
+  const lanes=raw.lanes.map(l=>({...l,...(l.activity?{activity:l.activity.map(r=>({...r,start:r.start+origin.offset}))}:{}),notes:l.notes.map(n=>({...n,start:n.start+origin.offset}))}));
+  let afterFit,accepted=true;
+  if(learnedPlan){
+   if(file){
+    const pcm=await sourcePCM(file,abort.signal);
+    if(stamp!==revision||abort.signal.aborted)return;
+    afterFit=referenceFit(pcm,{...s,lanes});
+   }
+   accepted=acceptReferenceRetry(learnedPlan.before,afterFit);
+   if(afterFit)retryPolicy=learnRetry(retryPolicy,learnedPlan,learnedPlan.before,afterFit);
+  }
   s.retries=attempt+1;
-  s.lanes=raw.lanes.map(l=>({...l,...(l.activity?{activity:l.activity.map(r=>({...r,start:r.start+origin.offset}))}:{}),notes:l.notes.map(n=>({...n,start:n.start+origin.offset}))}));
+  if(accepted){analysedWindows.set(key,next);s.lanes=lanes;}
   drawAll();
-  const afterFit=await refreshReferenceFit(s);
-  if(learnedPlan&&afterFit){retryPolicy=learnRetry(retryPolicy,learnedPlan,learnedPlan.before,afterFit);queueLocalSave();}
   await saveLocal('ready',null);
-  clipStatus('Only '+clock(s.start)+' – '+clock(s.end)+' was re-estimated. Neighboring windows are unchanged.'+detail+(learnedPlan&&afterFit?' Retry learning recorded from the reference-fit change.':'');
-  status('Window re-estimated. Compare Original and Rebuilt again.');
+  const change=afterFit?' Reference fit '+learnedPlan.before.score+' → '+afterFit.score+'.':'';
+  clipStatus(accepted?'Only '+clock(s.start)+' – '+clock(s.end)+' was re-estimated. Neighboring windows are unchanged.'+detail+change:
+   'Kept the earlier notes: the guided retry did not give a reliable improvement.'+change);
+  status(accepted?'Window re-estimated. Compare Original and Rebuilt again.':'Earlier reconstruction kept.');
+
  }catch(e){if(stamp===revision){
   if(!exiting)await saveLocal(abort.signal.aborted?'ready':'failed',abort.signal.aborted?null:pending);
   clipStatus(abort.signal.aborted?'Redo cancelled.':errorText(e));
  }}finally{if(task===abort){task=undefined;working(false);$('progress').hidden=true;}}
 }
 $('retry').onclick=()=>void inLocalJob(()=>retrySegment(segmentsById())).catch(e=>clipStatus(errorText(e)));
-$('retry-learn').onclick=()=>void inLocalJob(async()=>{const segment=segmentsById();if(!segment)return;const before=await refreshReferenceFit(segment);if(!before){clipStatus('Load the source audio before running a reference-guided retry.');return;}const plan=chooseRetry(retryPolicy,before,segment.retries||0);$('retry-mode').value=plan.mode;clipStatus('Recommended retry: '+plan.id+' · '+plan.reason);await retrySegment(segment,plan.mode,{...analysisChoices(),...plan.settings},{...plan,before});}).catch(e=>clipStatus(errorText(e)));
+$('retry-learn').onclick=()=>void inLocalJob(async()=>{const segment=segmentsById(),stamp=revision;if(!segment||task||segment.kept)return;const before=await refreshReferenceFit(segment);if(stamp!==revision||segment!==segmentsById())return;if(!before){clipStatus('Load the source audio before running a reference-guided retry.');return;}const plan=chooseRetry(retryPolicy,before,segment.retries||0);$('retry-mode').value=plan.mode;clipStatus('Recommended retry: '+plan.id+' · '+plan.reason);await retrySegment(segment,plan.mode,{...analysisChoices(),...plan.settings},{...plan,before});}).catch(e=>clipStatus(errorText(e)));
 
 function activeEvents(items,from,to,include=()=>true){
  const events=[];
@@ -864,15 +878,33 @@ $('play-close-mix').onclick=()=>void stemMix(false,true);
 $('download-stem-mix').onclick=()=>void stemMix(true);
 
 $('open-original-stems').onclick=async()=>{
- if(task)return;
  const files=SOURCE_ROLES.map(name=>({name,file:$('stem-file-'+name).files[0]})).filter(x=>x.file);
- const scoreFile=$('stem-notes-file').files[0];
- const button=$('open-original-stems');button.disabled=true;
+ return openAlignedReference({files,scoreFile:$('stem-notes-file').files[0]});
+};
+$('reference-pack').onchange=()=>void inLocalJob(async()=>{
+ const input=$('reference-pack'),pack=input.files[0];input.value='';
+ if(!pack||task)return;
+ const stamp=revision;
+ try{
+  const {readReferencePack}=await import('./rebuild-reference-pack.mjs');
+  const contents=await readReferencePack(pack);
+  if(stamp===revision)await openAlignedReference(contents);
+ }catch(e){if(stamp===revision)status(errorText(e));}
+}).catch(e=>status(errorText(e)));
+async function openAlignedReference({files,scoreFile,source,title}){
+ const button=$('open-original-stems'),packInput=$('reference-pack');
+ if(task||button.disabled)return;
+ button.disabled=packInput.disabled=true;
  const stamp=revision;
  try{
   status('Opening original tracks locally…');
   const {importAlignedStems}=await import('./rebuild-source-stems.mjs');
   const {stems,mix,duration,roles}=await importAlignedStems(files);
+  if(source){
+   const Offline=window.OfflineAudioContext||window.webkitOfflineAudioContext;
+   const ref=await new Offline(1,1,44100).decodeAudioData(await source.arrayBuffer());
+   if(Math.abs(ref.duration-duration)>.12)throw Error('The original and its reference stems have different durations.');
+  }
   let score;
   if(scoreFile){
    const {importNoteFile}=await import('./rebuild-import.mjs');
@@ -889,23 +921,23 @@ $('open-original-stems').onclick=async()=>{
     if(stamp!==revision)return;
   }
   if(score)result=alignSuppliedScore(result,score,roles.includes('vocals'));
-  const importedName=score?.title||'Original stems';
+  const importedName=title||score?.title||'Original stems',original=source||mix;
   ++revision;stop();stemMemory=undefined;importedPack=undefined;drawImportPack();clearWork();
   directSourceRoles=roles;mixLevels=mixDefaults(true);mixModes=Object.fromEntries(SOURCE_ROLES.map(r=>[r,r==='vocals'?'off':roles.includes(r)?'source':'off']));
   sessionTitle=importedName;trackSeconds=duration;$('analysis-span').value='60';
-  installSource(mix,importedName,{restore:true});
+  installSource(original,importedName,{restore:true});
   mergeWindow(0,60,result);if(score?.bpm)bpm=score.bpm;
   // The notes can be manually edited, but a retry must not replace supplied MIDI.
   if(score)for(const s of segments)s.kept=true;
-  drawAll();sourceSave=startLocal(mix,importedName);await sourceSave;
+  drawAll();sourceSave=startLocal(original,importedName);await sourceSave;
   if(revision!==stamp+1)return;
   await keepStems(0,60,stems);
   if(revision!==stamp+1)return;
   await saveLocal('ready',null);
-  if(revision===stamp+1)status(score?'Original stems and supplied notes loaded. No separator was run.':'Original stems loaded. Notes estimated directly from the supplied tracks.');
+  if(revision===stamp+1)status(source?'Private reference opened. Compare the original, separated mix, and estimated notes.':score?'Original stems and supplied notes loaded. No separator was run.':'Original stems loaded. Notes estimated directly from the supplied tracks.');
  }catch(e){if(stamp===revision||revision===stamp+1)status(errorText(e));}
- finally{button.disabled=false;$('progress').hidden=true;}
-};
+ finally{button.disabled=packInput.disabled=false;$('progress').hidden=true;}
+}
 
 async function exportMidi(title,segments,update){
  try{

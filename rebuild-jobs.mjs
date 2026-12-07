@@ -24,12 +24,24 @@ const safeSettings=x=>({
   uncertainNotes:['keep','soften','skip'].includes(x?.uncertainNotes)?x.uncertainNotes:'keep',
   ...(typeof x?.enhancedPitch==='boolean'?{enhancedPitch:x.enhancedPitch}:{})
 });
+function safeLearnedPlan(plan){
+  if(!['timing','density','register','balanced'].includes(plan?.state)||!['balanced','strict','detail','drums'].includes(plan?.id))return null;
+  const before=plan.before||{}, settings=plan.settings||{};
+  if(![before.score,before.confidence,settings.sensitivity,settings.confidenceFloor,settings.maxVoices].every(Number.isFinite))return null;
+  if(before.score<0||before.score>100||before.confidence<0||before.confidence>100||
+   settings.sensitivity<0||settings.sensitivity>1||settings.confidenceFloor<.3||settings.confidenceFloor>.72||
+   ![1,2,3].includes(settings.maxVoices))return null;
+  return {id:plan.id,state:plan.state,before:{score:before.score,confidence:before.confidence},
+    settings:{sensitivity:settings.sensitivity,confidenceFloor:settings.confidenceFloor,maxVoices:settings.maxVoices,
+     ...(settings.drumProfile==='snare-focus'?{drumProfile:'snare-focus'}:{})}};
+}
 export function safeRebuildPending(x){
   if(!x||typeof x!=='object'||!['analyze','redo'].includes(x.kind))return null;
   if(x.kind==='redo'){
     if(!Number.isInteger(x.segmentIndex)||x.segmentIndex<0||x.segmentIndex>=20||!text(x.segmentId))return null;
+    const plan=safeLearnedPlan(x.learnedPlan);
     return {kind:'redo',offset:windowOffset(x.offset),span:normalizeAnalysisSpan(x.span),segmentIndex:x.segmentIndex,segmentId:text(x.segmentId),
-      mode:['balanced','strict','sensitive'].includes(x.mode)?x.mode:'balanced',settings:safeSettings(x.settings)};
+      mode:['balanced','strict','sensitive'].includes(x.mode)?x.mode:'balanced',settings:safeSettings(x.settings),...(plan?{learnedPlan:plan}:{})};
   }
   return {kind:'analyze',offset:windowOffset(x.offset),span:normalizeAnalysisSpan(x.span),settings:safeSettings(x.settings)};
 }
