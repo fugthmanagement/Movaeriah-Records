@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#100e15"><title>Genesis | Movaeriah Records</title><link rel="stylesheet" href="./rebuild.css"><script type="module" src="./rebuild-ui.mjs"></script></head>
-<body><header><a class="brand" href="./genesis.html">MOVAERIAH <span>RECORDS</span></a><h1>Genesis</h1><nav aria-label="Genesis tools"><a href="#rebuild" id="tab-rebuild">Rebuild</a><a href="#new-beat" id="tab-new-beat">New Beat</a></nav></header>
+<body><header><a class="brand" href="./genesis.html">MOVAERIAH <span>RECORDS</span></a><h1>Genesis</h1><nav aria-label="Genesis tools"><a href="#rebuild" id="tab-rebuild">Rebuild</a><a href="#new-beat" id="tab-new-beat">New Beat</a><a href="#diagnostics" id="tab-diagnostics">Diagnostics</a></nav></header>
 <main>
 <section id="rebuild" class="pane">
 <div class="lead"><div><p class="eyebrow">01 / REFERENCE</p><h2>Rebuild an audio file</h2><p>Separate the audio first, then estimate timing and notes from the instrument stems. Vocals start hidden and muted. A mixed MP3 won’t reveal every original instrument or note.</p></div></div>
@@ -29,7 +29,7 @@
 <p class="muted">The mix keeps the real sounds from your file by default. Swap a layer for editable notes or turn it off. Voice starts off. Separated tracks can still contain some bleed.</p>
 <div id="mix-layers" class="mix-layers"></div><button id="mix-level-reset" type="button">Reset levels</button>
 <div class="row"><label>Range <select id="mix-scope"><option value="window">Selected 5 seconds</option><option value="range">Full analyzed range</option></select></label>
-<button class="primary" id="play-stem-mix">▶ Play stem mix</button><button id="download-stem-mix">Download mix WAV</button></div>
+<button class="primary" id="play-stem-mix">▶ Play stem mix</button><button id="download-stem-mix">Download mix WAV</button><button id="market-mix">Prepare mix for artists</button></div>
 <details><summary>Download individual source tracks</summary><div class="row" id="download-source-stems"></div></details>
 <p id="mix-status" class="status" role="status"></p>
 </div>
@@ -41,7 +41,27 @@
 <section id="new-beat" class="pane" hidden>
 <p class="eyebrow">02 / VARIATION</p><h2>New Beat from this</h2><p class="muted">Choose the portions you want to keep. Genesis reshuffles some timing while keeping source pitches, accents, and rests. It uses the same recorded instruments as Rebuild.</p>
 <div id="new-options" hidden class="stack"><div class="card stack"><h3>Use these 5-second windows</h3><div id="new-windows" class="palette"></div><div class="row"><button id="make-new" class="primary">Create new beat</button><label>Change amount<select id="variation"><option value="light">Light</option><option value="medium" selected>Medium</option><option value="strong">Stronger</option></select></label></div></div>
-<div class="card stack" id="new-result" hidden><h3>Your variation</h3><p id="variation-info" class="status" role="status"></p><div class="row"><button id="play-new">▶ Play new beat</button><button id="stop-new">Stop</button><button id="export-new">Download note sheet</button><button id="export-new-midi">Download MIDI</button><button id="export-new-wav">Download WAV</button></div><div id="new-roll" class="roll"></div></div></div>
+<div class="card stack" id="new-result" hidden><h3>Your variation</h3><p id="variation-info" class="status" role="status"></p><div class="row"><button id="play-new">▶ Play new beat</button><button id="stop-new">Stop</button><button id="export-new">Download note sheet</button><button id="export-new-midi">Download MIDI</button><button id="export-new-wav">Download WAV</button><button id="market-new">Prepare beat for artists</button></div><div id="new-roll" class="roll"></div></div></div>
 <p id="new-status" class="status" role="status">Rebuild or import a note sheet in the first tab before making a variation.</p>
 </section>
-</main><footer><span>Recorded sample playback. Source notes are estimates.</span><a href="./sample-credits.html">Sample credits</a></footer></body></html>
+<section id="diagnostics" class="pane" hidden>
+<p class="eyebrow">03 / HANDOFF</p><h2>Diagnostics &amp; export</h2>
+<p class="muted">Build a report for another chat with public repo context, the source and reconstructed notes, and what to check next. Nothing is uploaded from this tab.</p>
+<div class="card stack">
+<div class="row"><label>Report range <select id="diag-scope"><option value="range">Selected analysis range</option><option value="all">All rebuilt windows (up to 60)</option><option value="window">Selected 5 seconds</option></select></label>
+<label><input id="diag-notes" type="checkbox" checked> Include estimated instrument notes</label></div>
+<p class="muted">No original audio, filenames, accounts, tokens, or vocal notes. If you don’t want to share the melody, uncheck instrument notes.</p>
+<div class="row"><button class="primary" id="diag-download">Download chatbot report</button><button id="diag-preview-button">Preview what will be shared</button></div>
+<p id="diag-status" class="status" role="status"></p><div id="diag-summary" class="stack"></div>
+<details id="diag-preview" hidden><summary>Report content (JSON)</summary><pre id="diag-json" tabindex="0"></pre></details>
+</div>
+<p class="muted">Scores are estimates, not a listening test. Drum timing comes from likely hits on the isolated drum track. A stand-in instrument is not an identification.</p>
+</section>
+<dialog id="artist-dialog" aria-labelledby="artist-title"><form method="dialog" class="card stack">
+<h2 id="artist-title">Beat for artists</h2><p id="artist-help" class="muted"></p>
+<div class="row"><label>Title to share <input id="artist-name" maxlength="80" value="Genesis beat"></label><label>Genre <input id="artist-genre" maxlength="40" placeholder="Instrumental"></label></div>
+<p class="muted">Prepare only beats you have permission to share. This does not publish or message anyone automatically.</p>
+<div class="row"><button type="button" id="artist-market-save">Save to Marketplace</button><button type="button" class="primary" id="artist-send">Share beat WAV</button><button value="close">Close</button></div>
+<p id="artist-status" class="status" role="status"></p><a id="artist-open-market" class="button" href="./marketplace.html" hidden>Open Marketplace</a>
+</form></dialog>
+</main><footer><span>Recorded sample playback. Source notes are estimates.</span><a href="./marketplace.html">Artist Marketplace</a><a href="./sample-credits.html">Sample credits</a></footer></body></html>

@@ -1,2 +1,19 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Movaeriah Records | Genesis</title><meta http-equiv="refresh" content="0;url=./genesis.html#rebuild"><link rel="stylesheet" href="./rebuild.css"></head><body><header><a class="brand" href="./genesis.html">MOVAERIAH <span>RECORDS</span></a></header><main><p class="eyebrow">GENESIS</p><h1>Rebuild your reference. Make a new beat from it.</h1><p>Bring your own audio. Compare the original with a note sheet played using recorded instruments.</p><a class="button primary" href="./genesis.html#rebuild">Open Genesis</a></main></body></html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Artist Marketplace | Movaeriah Records</title><link rel="stylesheet" href="./rebuild.css"><link rel="stylesheet" href="./marketplace.css"><script type="module" src="./marketplace-ui.mjs"></script></head>
+<body><header><a class="brand" href="./genesis.html">MOVAERIAH <span>RECORDS</span></a><h1>Artist Marketplace</h1><nav><a href="./genesis.html">Genesis</a><a href="./studio.html#studio">Studio</a></nav></header>
+<main class="pane stack">
+<div class="lead"><p class="eyebrow">ARTIST LIBRARY</p><h2>Beats to record over</h2><p>Beats saved from Genesis and packs opened here are kept in this browser. Other artists see a beat only after you send its pack or a link to public audio you already host.</p></div>
+<section class="card stack" id="incoming-link" hidden><h3>Incoming artist link</h3><p class="muted" id="incoming-label"></p><button type="button" class="primary" id="accept-link">Add linked beat to my list</button></section>
+<div class="row"><label class="button primary">Open artist pack or WAV<input id="artist-pack" class="sr" type="file" accept=".wav,audio/wav,audio/x-wav"></label><a class="button" href="./genesis.html#new-beat">Make a beat in Genesis</a></div>
+<details class="card"><summary>Share a public audio link</summary>
+<p class="muted">Already host the file somewhere public? Use a direct HTTPS audio file link without a login or access token. This does not upload your file.</p>
+<form class="stack" id="public-beat">
+<label>Audio URL<input required type="url" name="audioUrl" maxlength="650" placeholder="https://your-site.com/beat.mp3"></label>
+<div class="row"><label>Title<input required name="title" maxlength="80"></label><label>BPM<input type="number" name="bpm" min="30" max="300" step="any"></label><label>Genre<input name="genre" maxlength="40"></label></div>
+<div class="row"><button type="submit">Create listing link</button><button type="button" id="copy-link" hidden>Copy link</button></div>
+<input readonly hidden id="generated-link" aria-label="Artist listing link">
+</form></details>
+<p class="status" role="status" id="market-status"></p>
+<section class="stack" aria-label="Beats saved on this device" id="artist-beats"></section>
+</main>
+<footer><span>Share only beats you have permission to share.</span><a href="./genesis.html">Open Genesis</a></footer></body></html>

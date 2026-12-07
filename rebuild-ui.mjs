@@ -300,8 +300,9 @@ function scheduleStem(context,gain,buffer,start,offset,duration){
 }
 
 function selectView(){
- const next=location.hash==='#new-beat'?'new-beat':'rebuild';
- for(const id of ['rebuild','new-beat']){
+ const views=['rebuild','new-beat','diagnostics'],requested=location.hash.slice(1);
+ const next=views.includes(requested)?requested:'rebuild';
+ for(const id of views){
   $(id).hidden=id!==next;
   if(id===next)$('tab-'+id).setAttribute('aria-current','page');else $('tab-'+id).removeAttribute('aria-current');
  }
@@ -822,7 +823,7 @@ function drawStemMixer(s){
   return button;
  }));
 }
-async function stemMix(download=false,quick=false){
+async function stemMix(download=false,quick=false,artist=false){
  const s=segmentsById(), source=s?.origin;
  const message=t=>{if(quick)clipStatus(t);else $('mix-status').textContent=t;};
  if(!source)return;
@@ -840,7 +841,7 @@ async function stemMix(download=false,quick=false){
   const Offline=window.OfflineAudioContext||window.webkitOfflineAudioContext;
   if(!Offline)throw Error('This browser cannot render a local WAV mix.');
   const context=new Offline(2,Math.max(1,Math.round(MIX_RATE*duration)),MIX_RATE);
-  const includes=SOURCE_ROLES.filter(r=>modes[r]==='source'&&(!directSourceRoles||directSourceRoles.includes(r)));
+  const includes=SOURCE_ROLES.filter(r=>(!artist||r!=='vocals')&&modes[r]==='source'&&(!directSourceRoles||directSourceRoles.includes(r)));
   // The global edited timeline includes locked notes from prior passes.
   // Use it for a full range; a short comparison follows the selected window.
   const windowItems=scope==='window'?[s]:segments;
@@ -861,8 +862,9 @@ async function stemMix(download=false,quick=false){
   if(operation!==token)return;
   guardMixPeak(audio);
   if(download){
-   saveBlob(wave(audio),'genesis-stem-mix-'+Math.round(from)+'s.wav');
-   message('Stem mix WAV downloaded.');
+   const wav=wave(audio);
+   if(artist){openArtistShare({wav,bpm:manualBpm??bpm,duration},'Stem mix · isolated vocal stem excluded.');message('Instrumental prepared for artist sharing.');}
+   else{saveBlob(wav,'genesis-stem-mix-'+Math.round(from)+'s.wav');message('Stem mix WAV downloaded.');}
   }else{
    const start=live.currentTime+.02, output=live.createBufferSource();
    output.buffer=audio;output.connect(live.destination);output.onended=()=>output.disconnect();output.start(start);
@@ -876,6 +878,7 @@ $('mix-level-reset').onclick=()=>{mixLevels=mixDefaults(!!directSourceRoles);sto
 $('play-stem-mix').onclick=()=>void stemMix();
 $('play-close-mix').onclick=()=>void stemMix(false,true);
 $('download-stem-mix').onclick=()=>void stemMix(true);
+$('market-mix').onclick=()=>void stemMix(true,false,true);
 
 $('open-original-stems').onclick=async()=>{
  const files=SOURCE_ROLES.map(name=>({name,file:$('stem-file-'+name).files[0]})).filter(x=>x.file);
@@ -1028,24 +1031,129 @@ $('make-new').onclick=()=>{
 };
 $('play-new').onclick=()=>{if(remixed)playback(remixed.segments,0,remixed.duration,t=>{$('variation-info').textContent=t;});};
 $('export-new').onclick=()=>{try{if(remixed)exportScore(sessionTitle+' · variation',remixed.segments);}catch(e){$('variation-info').textContent=errorText(e);}};
-$('export-new-wav').onclick=async()=>{
+let beatToShare;
+function openArtistShare(beat,description){
+ beatToShare=beat;
+ $('artist-name').value='Genesis beat';
+ $('artist-genre').value='';
+ $('artist-help').textContent=description+' · '+clock(beat.duration);
+ $('artist-status').textContent='';
+ $('artist-open-market').hidden=true;
+ if(!$('artist-dialog').open)$('artist-dialog').showModal();
+}
+$('artist-dialog').addEventListener('close',()=>{beatToShare=undefined;});
+let beatTools;
+function artistTools(){return beatTools??=import('./beat-marketplace.mjs');}
+void artistTools().catch(()=>{beatTools=undefined;});
+$('artist-market-save').onclick=async()=>{
+ const beat=beatToShare;if(!beat)return;
+ const btn=$('artist-market-save');btn.disabled=true;
+ const title=$('artist-name').value.trim()||'Genesis beat';
+ try{
+  const {saveBeatDraft}=await artistTools();
+  await saveBeatDraft({...beat,title,genre:$('artist-genre').value});
+  if(beatToShare!==beat)return;
+  $('artist-open-market').hidden=false;
+  $('artist-status').textContent='Saved to this device’s Marketplace. Share the beat from here or from Marketplace.';
+ }catch(e){$('artist-status').textContent=errorText(e);}
+ finally{btn.disabled=false;}
+};
+$('artist-send').onclick=async()=>{
+ const beat=beatToShare;if(!beat)return;
+ const btn=$('artist-send');btn.disabled=true;
+ try{
+  const {shareBeatAudio}=await artistTools();
+  const outcome=await shareBeatAudio({wav:beat.wav,title:$('artist-name').value.trim()||'Genesis beat'});
+  if(beatToShare!==beat)return;
+  $('artist-status').textContent=outcome==='cancelled'?'Share cancelled.':outcome==='downloaded'?'WAV downloaded. You can send it to the artist from your device.':'Your device handled the share. Genesis does not track delivery.';
+ }catch(e){$('artist-status').textContent=errorText(e);}
+ finally{btn.disabled=false;}
+};
+async function exportVariation(artist=false){
  if(!remixed)return;
- const button=$('export-new-wav');button.disabled=true;
+ const take=remixed,stamp=revision;
+ const button=$(artist?'market-new':'export-new-wav');button.disabled=true;
  const change=t=>{$('variation-info').textContent=t;};
  try{
-  const events=activeEvents(remixed.segments,0,remixed.duration);
+  const events=activeEvents(take.segments,0,take.duration);
   if(!events.length)throw Error('No enabled instrument notes to render.');
   const Offline=window.OfflineAudioContext||window.webkitOfflineAudioContext, rate=22050;
-  const offline=new Offline(2,Math.ceil(rate*(remixed.duration+.3)),rate);
+  const offline=new Offline(2,Math.ceil(rate*(take.duration+.3)),rate);
   const sampler=await audioModule(), ids=[...new Set(events.map(e=>e.id))];
   change('Rendering the variation to WAV…');
   const bank=await sampler.loadInstrumentSamples(offline,{ids});
   const gain=offline.createGain();gain.gain.value=.68;gain.connect(offline.destination);
   for(const e of events)sampler.scheduleSampleHit(offline,bank,e.id,{at:e.at,velocity:e.velocity,note:e.pitch,gate:e.duration,destination:gain});
-  saveBlob(wave(await offline.startRendering()),'movaeriah-genesis-variation.wav');
-  change('Variation WAV downloaded.');
+  const audio=await offline.startRendering();if(stamp!==revision||take!==remixed)return;
+  guardMixPeak(audio);
+  const wav=wave(audio);
+  if(artist){openArtistShare({wav,bpm:manualBpm??bpm,duration:take.duration},'New Beat · recorded instrument render');change('Beat prepared for artist sharing.');}
+  else{saveBlob(wav,'movaeriah-genesis-variation.wav');change('Variation WAV downloaded.');}
  }catch(e){change(errorText(e));}finally{button.disabled=false;}
-};
+}
+$('export-new-wav').onclick=()=>void exportVariation();
+$('market-new').onclick=()=>void exportVariation(true);
+
+async function buildDiagnostic(download=false){
+ const update=t=>{$('diag-status').textContent=t;};
+ const controls=[$('diag-download'),$('diag-preview-button')];
+ for(const b of controls)b.disabled=true;
+ const stamp=revision, active=segmentsById(), emitNotes=$('diag-notes').checked, scope=$('diag-scope').value;
+ try{
+  update('Preparing an allowlisted report on this device…');
+  const {diagnosticPacket,profilePcm,drumEvidence}=await import('./rebuild-diagnostics.mjs');
+  const sameRange=x=>(!active?.origin&&!x.origin)||(active?.origin&&x.origin&&active.origin.offset===x.origin.offset&&active.origin.span===x.origin.span);
+  const picked=(scope==='window'?(active?[active]:[]):scope==='range'?segments.filter(sameRange):segments).slice(0,60);
+  const original=file?await sourcePCM(file,{aborted:false}).catch(()=>null):null;
+  const profiles={}, stemReads=new Map();
+  const first=active?.origin?.offset??picked[0]?.start??0;
+  const length=active?.origin?(analysedWindows.get(windowKey(active.origin.offset,active.origin.span??60))?.duration??60):60;
+  if(original)profiles.original=profilePcm(original,first,Math.min(original.duration,first+length));
+  const Offline=window.OfflineAudioContext||window.webkitOfflineAudioContext;
+  const decode=Offline?new Offline(2,1,MIX_RATE):null;
+  if(decode&&active?.origin)for(const role of SOURCE_ROLES){
+   const [stem]=await readStemBuffers(decode,active.origin,[role]).catch(()=>[]);
+   if(stem)profiles[role]=profilePcm(stem);
+   if(role==='drums')stemReads.set(windowKey(active.origin.offset,active.origin.span??60),stem);
+  }
+  const rebuilt=[];
+  for(const segment of picked){
+   if(stamp!==revision)return;
+   let drums=null;
+   if(decode&&segment.origin){
+    const key=windowKey(segment.origin.offset,segment.origin.span??60);
+    if(!stemReads.has(key))stemReads.set(key,(await readStemBuffers(decode,segment.origin,['drums']).catch(()=>[]))[0]);
+    const at=segment.start-segment.origin.offset;
+    // Compare the notes a listener actually hears when the drum role uses Edited notes.
+    const notes=segment.lanes.flatMap(l=>laneRole(l)==='drums'&&setting(l).enabled?l.notes.map(n=>({instrument:setting(l).id,at:n.start-segment.start})):[]);
+    drums=drumEvidence(stemReads.get(key),at,at+segment.end-segment.start,notes);
+   }
+   rebuilt.push({segment,drumBands:drums,fit:original&&segment.origin?referenceFit(original,segment):null});
+  }
+  if(stamp!==revision)return;
+  const release=await fetch('./genesis-release.json',{credentials:'omit'}).then(r=>r.ok?r.json():null).catch(()=>null);
+  if(stamp!==revision)return;
+  const packet=diagnosticPacket({commit:release?.commit,source:{duration:trackSeconds||undefined,profileStart:first,bpm:manualBpm??bpm,audioAvailable:!!original,
+   method:directSourceRoles?'supplied-stems':file?'mixed-audio':'note-sheet',profiles},settings:analysisChoices(),windows:rebuilt,
+   variation:(remixed?.segments??[]).map(segment=>({segment})),setting,includeNotes:emitNotes});
+  const text=JSON.stringify(packet,null,2);
+  $('diag-json').textContent=text;$('diag-preview').hidden=false;$('diag-preview').open=!download;
+  const summary=$('diag-summary');
+  const rows=packet.rebuild.filter(w=>w.fit||w.drumBands).map(w=>{
+   const fit=w.fit?' · Reference fit '+w.fit.score+'/100 (signal evidence '+w.fit.evidence+'/100)':'';
+   const drums=Object.entries(w.drumBands??{}).filter(([,x])=>x.referenceEvents>0).map(([band,x])=>band+' '+x.coveragePct+'%'+(x.matched>=3?' ('+(x.medianOffsetMs>0?'+':'')+x.medianOffsetMs+' ms)':'')).join(', ');
+   return node('li',clock(w.startSeconds)+' – '+clock(w.endSeconds)+fit+(drums?' · Drum bands: '+drums:''));
+  });
+  const list=node('ul');list.append(...rows);
+  summary.replaceChildren(node('p',packet.rebuild.length+' rebuild windows · '+packet.newBeat.length+' variation windows'),...packet.nextChecks.map(hint=>node('p',hint)),...(rows.length?[list]:[]));
+  update(download?'Chatbot report downloaded. No audio included.':'Report preview is ready. Review it before sharing.');
+  if(download)saveBlob(new Blob([text],{type:'application/json'}),'genesis-chatbot-report.json');
+ }catch(e){update(errorText(e));}
+ finally{for(const b of controls)b.disabled=false;}
+}
+$('diag-download').onclick=()=>void buildDiagnostic(true);
+$('diag-preview-button').onclick=()=>void buildDiagnostic();
+
 window.addEventListener('pagehide',event=>{
  exiting=true;
  clearTimeout(saveTimer);void saveLocal();

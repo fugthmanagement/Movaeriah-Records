@@ -21,3 +21,9 @@
 .mix-layer input[type=range]{flex:1;min-width:5rem;max-width:8rem;accent-color:#76d6bd}
 .mix-layer output{min-width:4.4em;font-variant-numeric:tabular-nums;text-align:right}
 #mix-level-reset{justify-self:start}
+
+#diag-json{max-height:25rem;max-width:100%;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+#artist-dialog{max-width:min(38rem,calc(100% - 1rem));border:0;border-radius:1rem;padding:0;color:inherit;background:#191620}
+#artist-dialog::backdrop{background:#0009}
+#artist-dialog input{max-width:100%}
+@media(max-width:420px){header nav{gap:.3rem}header nav a{padding-inline:.38rem}}
